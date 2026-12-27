@@ -292,6 +292,12 @@ export function setOp(item: Item & { type: 'set' }, session: Session, entry: Ent
   };
 }
 
+/** Exercises left out (0 reps) in the round before stay left out in the next one, until changed. */
+export function carriedDetail(round: number, session: Session): NonNullable<Entry['detail']> {
+  const before = session.entries[`A:${round - 1}`];
+  return before && before.status !== 'open' ? (before.detail ?? []).filter((d) => d.reps === 0) : [];
+}
+
 /** Sheet has 5 round checkboxes; rounds beyond that go to the session log only. */
 export function roundOp(round: number, session: Session, entry: Entry | null, sheetRounds: number): Op {
   const note = entry?.detail?.map((d) => `#${d.index + 1}: ${d.reps}`).join(', ') ?? '';

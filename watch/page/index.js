@@ -24,7 +24,7 @@ import { log } from '@zos/utils';
 import { BasePage } from '@zeppos/zml/base-page';
 import { BAR, Store, isAmrap } from '../lib/store.js';
 import { clock, hhmm, kg, kg1, liftName } from '../lib/format.js';
-import { e1rm, groupOf, holdSecs, plannedReps, plateSteps, setLabel } from '../lib/shared.js';
+import { carriedDetail, e1rm, groupOf, holdSecs, plannedReps, plateSteps, setLabel } from '../lib/shared.js';
 
 const logger = log.getLogger('workout');
 
@@ -393,17 +393,19 @@ const VIEWS = {
     const total = store.items().filter((it) => it.type === 'round').length;
     text(60, 60, 360, 40, `ASSISTANCE · ${item.round + 1}/${total}`, 30, ACCENT);
     const d = store.day();
+    const carried = carriedDetail(item.round, store.session); // left out last round, so left out in this one too
     d.assistance.slice(0, 4).forEach((a, i) => {
       const logged = store.session.entries[`X:${a.index}`];
       const name = logged && logged.name ? logged.name : a.name;
       const w = logged && logged.weight != null ? logged.weight : typeof a.weight === 'number' ? a.weight : null;
       const reps = logged && logged.reps != null ? logged.reps : a.reps;
       const secs = holdSecs(reps);
-      if (secs) button(50, 104 + i * 44, 380, 42, `${name}  ${w ? `${kg(w)}kg ` : ''}${secs}s >`, () => startHold(name, secs), { size: 26 });
+      if (carried.some((x) => x.index === a.index)) text(50, 104 + i * 44, 380, 42, `${name}  x0`, 28, GOLD);
+      else if (secs) button(50, 104 + i * 44, 380, 42, `${name}  ${w ? `${kg(w)}kg ` : ''}${secs}s >`, () => startHold(name, secs), { size: 26 });
       else text(50, 104 + i * 44, 380, 42, `${name}  ${w ? `${kg(w)}kg ` : ''}x${reps == null ? '?' : reps}`, 28);
     });
-    greenButton(90, 285, 300, 106, 'DONE', () => act(() => store.done(item)), 50);
-    button(128, 398, 110, 50, 'Reps', () => setView({ name: 'roundreps', item, reps: roundPlan().map((x) => x.reps) }), { size: 24 });
+    greenButton(90, 285, 300, 106, 'DONE', () => act(() => store.done(item, carried)), 50);
+    button(128, 398, 110, 50, 'Reps', () => setView({ name: 'roundreps', item, reps: roundPlan().map((x) => (carried.some((k) => k.index === x.index) ? 0 : x.reps)) }), { size: 24 });
     button(242, 398, 110, 50, 'More', () => setView({ name: 'menu' }), { size: 24 });
   },
 

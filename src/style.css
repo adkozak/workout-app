@@ -142,6 +142,7 @@ main.session { padding-bottom: 110px; }
 .rest.hold.on { background: #1f2a44; }
 .rest.hold.over { background: #1d3325; }
 .rest.hold.over .rest-time { color: #30a46c; }
+.round-off { display: block; color: #f5a524; }
 .btn.timer { background: #26324f; white-space: nowrap; padding: 10px 12px; }
 .next-set { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 

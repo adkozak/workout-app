@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Day, Lift, SetRow } from './api.ts';
-import { buildItems, currentItem, defaultLiftOrder, effectiveStart, entryFor, holdSecs, plannedWeight, rmOp, roundOp, setOp, timing, timingWarning, tonnage, type Session } from './session.ts';
+import { buildItems, carriedDetail, currentItem, defaultLiftOrder, effectiveStart, entryFor, holdSecs, plannedWeight, rmOp, roundOp, setOp, timing, timingWarning, tonnage, type Session } from './session.ts';
 
 const row = (index: number, kind: SetRow['kind'], weight: number, reps: string, extra: Partial<SetRow> = {}): SetRow => ({
   index, kind, cell: '', pct: null, weight, sets: kind === 'supplemental' ? 5 : 1, reps, note: null, ...extra,
@@ -166,4 +166,12 @@ test('rounds past the sheet\'s 5 go to the log only', () => {
 test('exercises planned by time get their seconds; counted reps do not', () => {
   assert.deepEqual(['30s', '35 s', '45 sec', '1 min', '1.5min', '30S'].map(holdSecs), [30, 35, 45, 60, 90, 30]);
   assert.deepEqual([12, '12', '8-10', '', null, undefined, '3 sets', '0s', '5+'].map(holdSecs), Array(9).fill(null));
+});
+
+test('an exercise left out in one round stays left out in the next; fewer reps do not carry over', () => {
+  const s: Session = { cycle: 'cycle9', week: 1, day: 1, date: '2026-09-29', startedAt: '2026-09-29T16:00:00.000Z', entries: {
+    'A:1': { status: 'done', at: '2026-09-29T17:00:00.000Z', detail: [{ index: 0, reps: 0 }, { index: 2, reps: 7 }] },
+    'A:2': { status: 'open', at: '2026-09-29T17:05:00.000Z', detail: [{ index: 0, reps: 0 }] },
+  } };
+  assert.deepEqual([0, 1, 2, 3].map((r) => carriedDetail(r, s)), [[], [], [{ index: 0, reps: 0 }], []]);
 });

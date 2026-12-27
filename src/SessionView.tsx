@@ -5,7 +5,7 @@ import { confetti, goBeep, restOver, tap, unlockAudio } from './fx.ts';
 import { planLoadings, plateSteps, type Inventory, type Loading } from './plates.ts';
 import { enqueue as enqueueOps, onSync, syncState, type SyncState } from './queue.ts';
 import {
-  assistOp, buildItems, currentItem, defaultLiftOrder, effectiveStart, entryFor, extraOp, findDay, finishTime, groupOf, holdSecs, isStale,
+  assistOp, buildItems, carriedDetail, currentItem, defaultLiftOrder, effectiveStart, entryFor, extraOp, findDay, finishTime, groupOf, holdSecs, isStale,
   plannedReps, plannedWeight, previousCompletion, REST_SECS, restFor, rmOp, roundOp, setOp, summaryOp, timing, timingWarning,
   tonnage, uuid, type Entry, type Extra, type Item, type Session, setLabel,
 } from './session.ts';
@@ -570,6 +570,12 @@ function AssistanceView({ day, lastTime, items, session, current, onRound, onTim
         const logged = session.entries[`X:${a.index}`];
         const prev = lastTime.find((p) => p.index === a.index && p.name.toLowerCase() === name.toLowerCase());
         const secs = holdSecs(reps);
+        // Rounds that weren't as planned, e.g. "R2: 0".
+        const off = items.flatMap((it) => {
+          const e = session.entries[it.id];
+          const n = e ? (e.status === 'open' ? null : e.detail?.find((d) => d.index === a.index)?.reps) : a.roundReps?.[it.round];
+          return n == null ? [] : [`R${it.round + 1}: ${n}`];
+        });
         return editing === a.index ? (
           <AssistEditor key={a.index} name={name} weight={weight} reps={reps}
             onSave={(v) => { onExercise(a.index, v.name, v); setEditing(null); }} onCancel={() => setEditing(null)} />
@@ -579,6 +585,7 @@ function AssistanceView({ day, lastTime, items, session, current, onRound, onTim
             <span class="what">
               {name}
               {prev && (prev.weight || prev.reps) && <small class="muted"> · last {prev.weight ? `${prev.weight} kg × ` : ''}{prev.reps}</small>}
+              {off.length > 0 && <small class="round-off">{off.join(' · ')}</small>}
             </span>
             <span class="side">{weight ? `${kg(weight)} kg · ` : ''}{a.sets}×{reps ?? '?'}</span>
             {secs && <button class="btn small timer" onClick={(e) => { e.stopPropagation(); onTimer(name, secs); }}>▶ {secs} s</button>}
@@ -603,6 +610,7 @@ function AssistanceView({ day, lastTime, items, session, current, onRound, onTim
       </div>
       {(openRound ?? roundTarget) && !paused && (
         <RoundEditor key={(openRound ?? roundTarget)!.id} round={(openRound ?? roundTarget)!} exercises={exercises}
+          carried={carriedDetail((openRound ?? roundTarget)!.round, session)}
           onDone={(detail) => { onRound((openRound ?? roundTarget)!, { status: 'done', at: new Date().toISOString(), detail }); setOpenRound(null); }} />
       )}
       <small class="muted">Tap an exercise to change its weight/reps for the day or swap it. Rounds past {day.rounds.length} go to the session log only.</small>
@@ -611,13 +619,14 @@ function AssistanceView({ day, lastTime, items, session, current, onRound, onTim
 }
 
 /** Log a round: one tap if it went as planned, or adjust reps per exercise first. */
-function RoundEditor({ round, exercises, onDone }: {
+function RoundEditor({ round, exercises, carried, onDone }: {
   round: RoundItem;
+  carried: NonNullable<Entry['detail']>;
   exercises: { a: Assistance; name: string; reps: number | string | null }[];
   onDone: (detail: Entry['detail']) => void;
 }) {
   const numeric = (r: number | string | null) => (typeof r === 'number' ? r : parseInt(String(r ?? ''), 10));
-  const [reps, setReps] = useState(exercises.map((x) => numeric(x.reps)));
+  const [reps, setReps] = useState(exercises.map((x) => numeric(carried.find((d) => d.index === x.a.index)?.reps ?? x.reps)));
   const [adjusting, setAdjusting] = useState(false);
   const detail = exercises
     .map((x, i) => ({ index: x.a.index, planned: numeric(x.reps), reps: reps[i] }))
@@ -638,6 +647,7 @@ function RoundEditor({ round, exercises, onDone }: {
         </button>
         {!adjusting && <button class="btn" onClick={() => setAdjusting(true)}>Reps…</button>}
       </div>
+      {!adjusting && detail.length > 0 && <small class="round-off">without {detail.map((d) => exercises.find((x) => x.a.index === d.index)!.name).join(', ')}, like the round before</small>}
     </div>
   );
 }

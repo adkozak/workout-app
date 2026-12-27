@@ -269,3 +269,18 @@ test('a return block whose back-off follows the top set: the apps get the rule, 
   assert.equal(half.weeks[0].days[0].lifts[0].sets[6].weight, 62.5);
   assert.equal(half.weeks[0].days[0].lifts[0].sets[5].pct, null);
 });
+
+test('a round with other reps writes them next to the exercise; undo clears them but not what was typed by hand', () => {
+  const b = fresh();
+  const sheet = b.ss.getSheetByName('cycle9');
+  const round = (id, extra) => b.doPost({ token: T, ops: [{ id, type: 'assist_round', cycle: 'cycle9', week: 2, day: 1, index: 1, done: true, status: 'done', ...extra }] }).data.results[0].status;
+  const cells = () => [49, 50, 51, 52, 53].map((r) => sheet.getRange(r, 8).getValue()); // week 2 round row 49, round 2 column
+  sheet.getRange(52, 8).setValue(6); // typed by hand
+  assert.equal(round('r1', { note: '#1: 0, #2: 7' }), 'applied');
+  assert.deepEqual(cells(), [true, 0, 7, 6, '']);
+  assert.deepEqual(b.doGet({ token: T, action: 'bootstrap' }).data.cycle.weeks[1].days[0].assistance[0].roundReps, [null, 0, null, null, null]);
+  assert.equal(round('r2', { note: '#1: 2' }), 'applied');
+  assert.deepEqual(cells(), [true, 2, '', 6, '']);
+  assert.equal(round('r3', { done: false, status: 'undo', note: '' }), 'applied');
+  assert.deepEqual(cells(), [false, '', '', 6, '']);
+});
