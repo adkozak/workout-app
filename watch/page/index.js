@@ -269,13 +269,15 @@ function roundPlan() {
   });
 }
 
-function nextLine() {
+/** What comes after the rest: kg per side first (that's what you load), then reps, total and plate changes. */
+function nextUp() {
   const cur = store.current();
-  if (!cur) return 'then: finish';
-  if (cur.type === 'round') return `next: assistance round ${cur.round + 1}`;
-  const p = store.planned(cur);
+  if (!cur) return { main: 'finish', sub: '' };
+  if (cur.type === 'round') return { main: 'assistance', sub: `next: round ${cur.round + 1}` };
+  const total = `${kg(store.planned(cur).weight)} kg`;
   const pl = plateLines(cur);
-  return `next: ${kg(p.weight)}x${cur.row.reps}${pl && pl.changed ? `  ${pl.steps.replace(' each side', '')}` : ''}`;
+  if (!pl) return { main: total, sub: `next: x${cur.row.reps}` };
+  return { main: pl.side, sub: `next: x${cur.row.reps}, ${total}`, steps: pl.steps, changed: pl.changed };
 }
 
 const VIEWS = {
@@ -339,10 +341,11 @@ const VIEWS = {
     statusLine();
     const p = store.planned(item);
     text(60, 60, 360, 40, `${liftName(item.liftRef).toUpperCase()} · ${setName(item)}`, 30, ACCENT);
-    text(30, 96, 420, 92, `${kg(p.weight)}x${item.row.reps}`, 80);
     const pl = plateLines(item);
-    if (pl) {
-      text(40, 186, 400, 56, pl.side, 50);
+    if (!pl) text(30, 96, 420, 92, `${kg(p.weight)}x${item.row.reps}`, 80);
+    else {
+      text(30, 98, 420, 88, pl.side, 72);
+      text(40, 188, 400, 54, `${item.row.reps} reps, ${kg(p.weight)} kg`, 42);
       text(40, 244, 400, 36, [pl.perSide > 0 ? pl.plates : '', pl.steps].filter(Boolean).join('   '), 24, pl.changed ? GOLD : MUTED);
     }
     if (isAmrap(item.row)) {
@@ -415,10 +418,13 @@ const VIEWS = {
     const left = store.restLeft();
     add(widget.ARC, { ...RING, end_angle: 270, color: 0x202020 });
     ticking.arc = add(widget.ARC, { ...RING, end_angle: -90 + 360 * Math.max(0, left / r.total), color: GREEN });
-    text(140, 62, 200, 36, 'REST', 28, MUTED);
-    ticking.rest = text(60, 100, 360, 124, clock(left), 112);
-    ticking.hr = text(120, 224, 240, 42, store.lastHr ? `${store.lastHr.bpm} bpm` : '', 32, RED_T);
-    text(50, 262, 380, 38, nextLine(), 26, MUTED);
+    text(140, 38, 200, 32, 'REST', 24, MUTED);
+    ticking.rest = text(60, 68, 360, 98, clock(left), 90);
+    ticking.hr = text(120, 160, 240, 32, store.lastHr ? `${store.lastHr.bpm} bpm` : '', 26, RED_T);
+    const next = nextUp();
+    text(40, 190, 400, 60, next.main, 54);
+    text(40, 248, 400, 30, next.sub, 24, MUTED);
+    if (next.steps) text(40, 278, 400, 28, next.steps, 22, next.changed ? GOLD : MUTED);
     button(95, 312, 140, 100, '+30s', () => { store.addRest(30); syncRestAlarm(); rerender(); }, { size: 34 });
     greenButton(245, 312, 140, 100, 'X', dismissRest, 56);
   },
@@ -519,6 +525,7 @@ const VIEWS = {
       items.push([`Rounds ${n}: remove one`, () => { store.setRounds(n - 1); rerender(); }]);
     }
     items.push(['Plates', () => setView({ name: 'plates', parent: view })]);
+    items.push(['Reload plan', () => { view = null; showToast({ text: 'Loading the plan...' }, 15000); loadPackage(); }]);
     items.push(['Finish workout', () => confirm('Finish the workout?', () => { store.finish(); lastSyncAt = 0; })]);
     const practice = store.session && store.session.practice;
     items.push([practice ? 'End practice' : 'Leave workout', () => confirm(practice ? 'End the practice run? Nothing was saved.' : 'Leave without finishing? Logged sets stay in the sheet.', () => { store.leave(); lastSyncAt = 0; })]);
@@ -736,15 +743,19 @@ function loadPackage() {
     .catch(() => {});
   page.request({ method: 'package', params: {} }, { timeout: 90000 })
     .then((pkg) => {
+      pkgLoading = false;
+      // Reloaded during a workout: a plan for another cycle would leave it without its day.
+      if (store.session && store.pkg && pkg.cycle.name !== store.session.cycle) throw new Error(`the sheet is on ${pkg.cycle.name} now`);
       store.setPackage(pkg);
       pkgError = null;
-      pkgLoading = false;
-      if (!store.session) rerender();
+      if (store.session) showToast({ text: 'Plan reloaded' });
+      else rerender();
     })
     .catch((e) => {
       pkgError = errText(e);
       pkgLoading = false;
-      if (!store.session) rerender();
+      if (store.session) showToast({ text: 'Plan not reloaded', sub: pkgError });
+      else rerender();
     });
 }
 
