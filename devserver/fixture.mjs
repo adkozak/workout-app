@@ -102,12 +102,15 @@ export function cycleTab(number, tm, loggedWeeks) {
   return g;
 }
 
+const colLetter = (n) => (n > 26 ? String.fromCharCode(64 + Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + ((n - 1) % 26));
+
 /**
  * A 12-session return block, laid out like the real cycle16: the usual grid, but the
  * weights are typed in, column B holds names instead of %, top sets are "5" (stop
  * there) and each week has its own number of back-off sets and assistance rounds.
+ * `followTop`: top sets are "5+" and the back-off weight is picked by their reps.
  */
-export function returnTab(number, tm) {
+export function returnTab(number, tm, { followTop = false } = {}) {
   const g = cycleTab(number, tm, 0);
   g.formulas = {};
   g.set(2, 2, 'Prior TM');
@@ -121,6 +124,11 @@ export function returnTab(number, tm) {
         [3, 2, 5].forEach((reps, i) => g.set(r0 + 3 + i, c + 4, reps));
         g.set(r0 + 6, c + 3, n);
         for (let k = n; k < 5; k++) g.set(r0 + 6, c + 5 + k, '');
+        if (followTop) {
+          const w = colLetter(c + 1), top = `${colLetter(c + 5)}${r0 + 5}`;
+          g.set(r0 + 5, c + 4, '5+');
+          g.set(r0 + 6, c + 1, g.values[r0 + 2][c], `=IF(${top}<10,${w}${r0 + 3},IF(${top}<15,${w}${r0 + 4},${w}${r0 + 5}))`);
+        }
       }
       for (let k = n; k < 5; k++) g.set(W + 19, c + 5 + k, '');
     });

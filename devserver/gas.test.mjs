@@ -227,16 +227,45 @@ test('a return block takes sets, fewer reps and rounds; it cannot be copied into
   assert.deepEqual(d.rounds, [false, true]);
 });
 
-test('one overwritten formula in a normal cycle is still a layout problem, and so is a bad return block', () => {
-  const data = fixture();
-  delete data.sheets.find((s) => s.name === 'cycle9').formulas['10,3'];
-  const c9 = createBackend(data, { token: T }).doGet({ token: T, action: 'cycle', name: 'cycle9' }).data;
-  assert.equal(c9.writable, false);
-  assert.deepEqual(c9.layoutProblems, ['week 1 day 1: no TM formula at C10']);
+test('a weight typed over in a normal cycle is used; a missing weight or a moved block is reported', () => {
+  const b = fresh();
+  const sheet = b.ss.getSheetByName('cycle9');
+  const read = () => b.doGet({ token: T, action: 'cycle', name: 'cycle9' }).data;
+  const set = (id) => b.doPost({ token: T, ops: [{ id, type: 'set', cycle: 'cycle9', week: 1, day: 1, lift: 1, set: 0, status: 'done' }] }).data.results[0];
+  sheet.getRange(10, 3).setValue(77.5); // replaces the formula
+  assert.ok(read().writable);
+  assert.equal(read().fixed, false);
+  assert.equal(read().weeks[0].days[0].lifts[0].sets[3].weight, 77.5);
 
-  const b = withReturnBlock();
-  b.ss.getSheetByName('cycle10').getRange(12, 3).setValue('');
-  b.ss.getSheetByName('cycle10').getRange(5, 2).setValue('Leg press');
-  const c10 = b.doGet({ token: T, action: 'cycle', name: 'cycle10' }).data;
-  assert.deepEqual(c10.layoutProblems, ['week 1 day 1: unknown lift "Leg press" at B5', 'week 1 day 1: no weight at C12']);
+  // Mid-edit a weight is empty: the plan can't be shown, but logging a set still works.
+  sheet.getRange(12, 3).setValue('');
+  assert.deepEqual(read().layoutProblems, ['week 1 day 1: no weight at C12']);
+  assert.equal(set('w1').status, 'applied');
+
+  // Headers not where they should be: nothing may be written.
+  sheet.getRange(6, 3).setValue('');
+  assert.match(set('w2').error, /layout check failed: week 1 day 1: no "Weight" header at C6/);
+});
+
+test('a return block whose back-off follows the top set: the apps get the rule, also while only half converted', () => {
+  const data = fixture(new Date('2026-09-29T12:00:00Z'));
+  data.sheets.unshift(returnTab(10, TM, { followTop: true }).toJSON());
+  const b = createBackend(data, { token: T });
+  const read = () => b.doGet({ token: T, action: 'bootstrap', name: 'cycle10' }).data.cycle;
+  const c = read();
+  assert.ok(c.writable, c.layoutProblems.join('; '));
+  assert.equal(c.fixed, true);
+  assert.deepEqual(c.tm, TM);
+  for (const w of c.weeks) for (const d of w.days) for (const l of d.lifts) {
+    assert.deepEqual(l.sets.slice(3, 6).map((s) => Math.round((s.pct * TM[l.key]) / 2.5) * 2.5), l.sets.slice(3, 6).map((s) => s.weight));
+  }
+  assert.equal(b.doPost({ token: T, ops: [{ id: 'a', type: 'set', cycle: 'cycle10', week: 1, day: 1, lift: 1, set: 5, status: 'done', actualReps: 11 }] }).data.results[0].status, 'applied');
+
+  // One back-off typed in: no rule for the whole tab, weights as they stand in the sheet.
+  b.ss.getSheetByName('cycle10').getRange(13, 3).setValue(62.5);
+  const half = read();
+  assert.ok(half.writable);
+  assert.deepEqual(half.tm, {});
+  assert.equal(half.weeks[0].days[0].lifts[0].sets[6].weight, 62.5);
+  assert.equal(half.weeks[0].days[0].lifts[0].sets[5].pct, null);
 });

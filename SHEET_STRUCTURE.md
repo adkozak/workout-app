@@ -75,8 +75,9 @@ One row per app action: op id, logged at, session date, cycle, week, day, slot, 
 Heart rate samples from the watch, about one every 5 s: session date, started at, time, secs since start, bpm. Written in batches of about 5 minutes.
 
 ## Fixed-weight blocks (cycle16, the 12-session return block)
-Same grid as cycle15, but the weights are typed in instead of computed from the TMs. The app treats a tab this way when none of its main, top or back-off weights is a formula; one missing formula in a normal cycle is still reported as a layout problem.
-- Row 2 is labelled "Prior TM" and is only a reminder: the app doesn't use it. There is no bodyweight/standards block (the app takes those from the cycle before).
+Same grid as cycle15, but the main weights are typed in instead of computed from the TMs. The app treats a tab this way when none of its main, top or back-off weights has a TM formula. For every tab, any number in a weight cell is used, typed or computed; logging only needs the blocks to be where they should be.
+- The back-off weight may follow the top set: `=IF(G12<10,C10,IF(G12<15,C11,C12))`. When every back-off in the tab does, the apps apply the rule themselves the moment the reps are logged (they get each weight as a % of the prior TM in row 2, so keep row 2 filled in and the weights in 2.5 kg steps). Otherwise they use the back-off weight as it was in the sheet when they last loaded it.
+- Row 2 is labelled "Prior TM"; no weight is computed from it. There is no bodyweight/standards block (the app takes those from the cycle before).
 - Column B of each block holds Warm / Build / Top / Back instead of %. Lifts are identified by name.
 - Top set (W+8, W+16): Reps "5+" is an AMRAP as usual (rep counter, e1RM, PRs, rm calc row); cycle16 uses this. Reps "5" without the plus means stop there: the app logs the actual reps in the tab only.
 - The number of back-off sets can differ per session (2 to 5 in cycle16), and so can the number of assistance rounds (5 throughout in cycle16). The app follows the sets column and the number of checkboxes.

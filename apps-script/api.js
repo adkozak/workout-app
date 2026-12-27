@@ -225,25 +225,55 @@ function liftKey_(name) {
   return Object.keys(TM_COLS).some(function (c) { return TM_COLS[c] === k; }) ? k : null;
 }
 
+var TM_FORMULA = /MROUND\(.*\$([C-G])\$2/i;
+
 /**
- * A block with its weights typed in (like the 12-session return block in cycle16)
- * instead of computed from the training maxes: not one main, top or back-off weight
- * is a formula. A single overwritten formula in a normal cycle doesn't count; that
- * is still reported as a layout problem.
+ * A block whose weights don't come from the training maxes (like the 12-session return
+ * block in cycle16): no main, top or back-off weight has a TM formula. The weights may
+ * be typed in or computed some other way.
  */
 function fixedWeights_(f) {
   return WEEK_ROWS.every(function (w, wi) {
     return DAY_COLS.every(function (c) {
       return [1, 2].every(function (lift) {
-        return [3, 4, 5, 6].every(function (i) { return !f[firstSetRow_(wi + 1, lift) + i - 1][c]; });
+        return [3, 4, 5, 6].every(function (i) { return !TM_FORMULA.test(f[firstSetRow_(wi + 1, lift) + i - 1][c]); });
       });
     });
   });
 }
 
-function layoutProblems_(v, f) {
+/** Which lift a block is: by the TM its weights use (names are unreliable in cycle8-13), else by name. */
+function liftKeyAt_(v, f, week, lift, c) {
+  for (var i = 3; i < 7; i++) {
+    var m = TM_FORMULA.exec(f[firstSetRow_(week, lift) + i - 1][c] || '');
+    if (m) return TM_COLS[m[1].toUpperCase()];
+  }
+  return liftKey_(v[liftNameRow_(week, lift) - 1][c - 1]);
+}
+
+/**
+ * In a fixed-weight block: does every back-off weight follow the top set's reps by the
+ * usual rule (<10 first main weight, <15 second, else the top weight)? Then the apps can
+ * apply it the moment the reps are logged, from pct x TM like in a normal cycle. That
+ * needs the TMs in row 2 and weights in 2.5 kg steps; if not, they use the sheet's value.
+ */
+function backoffFollowsTop_(v, f, tm) {
+  return WEEK_ROWS.every(function (w, wi) {
+    return DAY_COLS.every(function (c) {
+      return [1, 2].every(function (lift) {
+        var r = firstSetRow_(wi + 1, lift), W = colLetter_(c + 1), top = colLetter_(c + 5) + (r + 5);
+        var rule = '=IF(' + top + '<10,' + W + (r + 3) + ',IF(' + top + '<15,' + W + (r + 4) + ',' + W + (r + 5) + '))';
+        return String(f[r + 6 - 1][c]).replace(/[\s$]/g, '').replace(/;/g, ',').toUpperCase() === rule &&
+          tm[liftKeyAt_(v, f, wi + 1, lift, c)] > 0 &&
+          [3, 4, 5].every(function (i) { return v[r + i - 1][c] % 2.5 === 0; });
+      });
+    });
+  });
+}
+
+/** Is every block where it should be? All that writing needs: it never touches weights. */
+function structureProblems_(v) {
   var problems = [];
-  var fixed = fixedWeights_(f);
   WEEK_ROWS.forEach(function (w, wi) {
     DAY_COLS.forEach(function (c, di) {
       var where = 'week ' + (wi + 1) + ' day ' + (di + 1) + ': ';
@@ -251,15 +281,26 @@ function layoutProblems_(v, f) {
       [1, 2].forEach(function (lift) {
         var nameRow = liftNameRow_(wi + 1, lift);
         if (!v[nameRow - 1][c - 1]) problems.push(where + 'no lift name at ' + colLetter_(c) + nameRow);
-        else if (fixed && !liftKey_(v[nameRow - 1][c - 1])) problems.push(where + 'unknown lift "' + v[nameRow - 1][c - 1] + '" at ' + colLetter_(c) + nameRow);
-        for (var i = 3; i < 7; i++) {
-          var r = firstSetRow_(wi + 1, lift) + i;
-          if (fixed) {
-            if (typeof v[r - 1][c] !== 'number' || v[r - 1][c] <= 0) problems.push(where + 'no weight at ' + colLetter_(c + 1) + r);
-          } else if (!/MROUND\(.*\$[C-G]\$2/i.test(f[r - 1][c])) problems.push(where + 'no TM formula at ' + colLetter_(c + 1) + r);
-        }
       });
       if (String(v[w + 18][c + 1]).toLowerCase() !== 'weight') problems.push(where + 'no assistance header at ' + colLetter_(c + 2) + (w + 19));
+    });
+  });
+  return problems;
+}
+
+/** For reading: the structure, and a number in every weight cell (typed or computed, however). */
+function layoutProblems_(v) {
+  var problems = structureProblems_(v);
+  WEEK_ROWS.forEach(function (w, wi) {
+    DAY_COLS.forEach(function (c, di) {
+      [1, 2].forEach(function (lift) {
+        for (var i = 0; i < 7; i++) {
+          var r = firstSetRow_(wi + 1, lift) + i;
+          if (typeof v[r - 1][c] !== 'number' || v[r - 1][c] <= 0) {
+            problems.push('week ' + (wi + 1) + ' day ' + (di + 1) + ': no weight at ' + colLetter_(c + 1) + r);
+          }
+        }
+      });
     });
   });
   return problems;
@@ -275,16 +316,19 @@ function readCycle_(ss, name) {
   var cell = function (r, c) { return v[r - 1][c - 1]; };
   var note = function (r, c) { return notes[r - 1][c - 1] || null; };
 
-  // With fixed weights row 2 only recalls the TMs from before; nothing is computed from
-  // them, so tm stays empty and the apps use the weights as typed.
   var fixed = fixedWeights_(f);
   var tm = {};
-  if (!fixed) Object.keys(TM_COLS).forEach(function (col) {
+  Object.keys(TM_COLS).forEach(function (col) {
     var x = cell(2, col.charCodeAt(0) - 64); // already in the grid: no extra sheet call
     if (typeof x === 'number') tm[TM_COLS[col]] = x;
   });
 
-  var problems = layoutProblems_(v, f);
+  // With fixed weights the apps get no TMs and use the weights as they are, unless the
+  // back-off follows the top set; then main sets carry their % of the TM (see there).
+  var follows = fixed && backoffFollowsTop_(v, f, tm);
+  if (fixed && !follows) tm = {};
+
+  var problems = layoutProblems_(v);
   var result = {
     name: name,
     number: cycleNumber_(name),
@@ -302,7 +346,7 @@ function readCycle_(ss, name) {
     var days = DAY_COLS.map(function (c, di) {
       var lifts = [1, 2].map(function (lift) {
         var r0 = firstSetRow_(wi + 1, lift);
-        var tmMatch = /\$([C-G])\$2/.exec(f[r0 + 3 - 1][c + 1 - 1] || '');
+        var key = liftKeyAt_(v, f, wi + 1, lift, c);
         var sets = [];
         for (var i = 0; i < 7; i++) {
           var r = r0 + i;
@@ -311,7 +355,7 @@ function readCycle_(ss, name) {
             index: i,
             kind: kind,
             cell: colLetter_(c + 5) + r,
-            pct: typeof cell(r, c) === 'number' ? cell(r, c) : null,
+            pct: follows && i > 2 ? cell(r, c + 1) / tm[key] : typeof cell(r, c) === 'number' ? cell(r, c) : null,
             weight: cell(r, c + 1),
             sets: cell(r, c + 3),
             reps: String(cell(r, c + 4)),
@@ -331,7 +375,7 @@ function readCycle_(ss, name) {
         }
         return {
           name: cell(liftNameRow_(wi + 1, lift), c),
-          key: tmMatch ? TM_COLS[tmMatch[1]] : fixed ? liftKey_(cell(liftNameRow_(wi + 1, lift), c)) : null,
+          key: key,
           sets: sets
         };
       });
@@ -475,7 +519,7 @@ function writableSheet_(ss, name) {
   if (!sheet) throw new Error('no sheet ' + name);
   if (cycleNumber_(name) < MIN_WRITABLE_CYCLE) throw new Error(name + ' uses the old layout; writes refused');
   var range = sheet.getRange(1, 1, BLOCK_ROWS, BLOCK_COLS);
-  var problems = layoutProblems_(range.getValues(), range.getFormulas());
+  var problems = structureProblems_(range.getValues());
   if (problems.length) throw new Error('layout check failed: ' + problems[0]);
   return sheet;
 }
