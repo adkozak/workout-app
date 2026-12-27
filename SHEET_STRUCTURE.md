@@ -78,6 +78,6 @@ Heart rate samples from the watch, about one every 5 s: session date, started at
 Same grid as cycle15, but the weights are typed in instead of computed from the TMs. The app treats a tab this way when none of its main, top or back-off weights is a formula; one missing formula in a normal cycle is still reported as a layout problem.
 - Row 2 is labelled "Prior TM" and is only a reminder: the app doesn't use it. There is no bodyweight/standards block (the app takes those from the cycle before).
 - Column B of each block holds Warm / Build / Top / Back instead of %. Lifts are identified by name.
-- The top set (W+8, W+16) has Reps "5", not "5+": stop there. The app logs the actual reps in the tab, but doesn't treat it as an AMRAP: no e1RM, no PRs, no rm calc row.
+- Top set (W+8, W+16): Reps "5+" is an AMRAP as usual (rep counter, e1RM, PRs, rm calc row); cycle16 uses this. Reps "5" without the plus means stop there: the app logs the actual reps in the tab only.
 - The number of back-off sets can differ per session (2 to 5 in cycle16), and so can the number of assistance rounds (5 throughout in cycle16). The app follows the sets column and the number of checkboxes.
 - The next-cycle wizard refuses to copy such a tab.
