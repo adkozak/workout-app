@@ -47,7 +47,7 @@ Program: Wendler 5/3/1, 4 training days/week, 3 weeks/cycle, one tab per cycle. 
 
 ## What the app reads and writes beyond the workout
 - **Assistance rows:** besides name/weight/sets/reps, the app reads:
-  - the round cells on each exercise row (reps typed there when a round fell short, e.g. `4 | 4`)
+  - the round cells on each exercise row (the app writes what was really done in every round, `0` for a left-out exercise, `30s` for a timed one; undoing a round clears them)
   - the note in the column after the rounds
 - **Strength standards (AW6:BE12):**
   - row 7 names the levels (intermediate/advanced/elite) and row 6 their horizon (2y/5y/10y)
