@@ -363,3 +363,41 @@ test('a return block on the watch: top sets log the plan in one tap, back-off we
   assert.deepEqual(store.summary().amraps.map((a) => [a.reps, a.capped, a.e1rm]), [[5, true, undefined], [3, true, undefined]]);
   assert.ok(!store.ops.some((o) => o.type === 'rm'));
 });
+
+test('leave and start again to reload the plan: done sets stay done, the new workout survives the close, one rm calc row', async () => {
+  const own = await startBackend();
+  const now = clock(Date.now());
+  const store = newStore(now);
+  store.setPackage(await handle('package', {}, { fetchFn: zeppFetch, cfg: own.cfg }));
+  const push = async () => {
+    const req = store.syncRequest();
+    return store.applySync(req, await handle('sync', req, { fetchFn: zeppFetch, cfg: own.cfg }));
+  };
+  const day = store.suggestedDay();
+  store.start(day.week, day.day);
+  playUntil(store, now, (it) => it.type === 'set' && it.row.kind === 'supplemental' && it.sub === 2);
+  while (store.ops.length) await push();
+  const rmRows = () => own.backend.doGet({ token: 'dev', action: 'history' }).data.sessions;
+  const before = rmRows().length;
+
+  store.leave();
+  store.setPackage(await handle('package', {}, { fetchFn: zeppFetch, cfg: own.cfg }));
+  assert.deepEqual(store.suggestedDay(), day, 'the same day is offered again');
+  now.advance(5);
+  store.start(day.week, day.day); // before the close went out
+  const event = await push();
+  assert.notEqual(event && event.type, 'closed-elsewhere');
+  assert.ok(store.session, 'the restarted workout is kept');
+  assert.equal(store.pendingClose, null);
+  assert.equal(store.current().id, 'L1:6.2');
+  await push();
+  assert.ok(store.session);
+
+  playUntil(store, now, (it) => it.type === 'round');
+  store.finish();
+  while (store.ops.length) await push();
+  const rows = rmRows();
+  await own.close();
+  assert.equal(rows.length, before + 1, 'one row for the day');
+  assert.deepEqual(Object.keys(rows[rows.length - 1].lifts).sort(), ['bench', 'squat']);
+});

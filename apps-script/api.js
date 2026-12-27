@@ -82,8 +82,14 @@ function doPost(e) {
       var seen = ops.length ? seenOpIds_(log) : {};
       var results = ops.map(function (op) {
         if (!op.id) return { id: null, status: 'error', error: 'op without id' };
-        if (seen[op.id]) return { id: op.id, status: 'duplicate' };
+        // A workout left and restarted the same day sends its rm calc op again, by then with more lifts in it.
+        var again = seen[op.id] && op.type === 'rm';
+        if (seen[op.id] && !again) return { id: op.id, status: 'duplicate' };
         try {
+          if (again) {
+            applyRm_(ss, op, true);
+            return { id: op.id, status: 'applied' };
+          }
           applyOp_(ss, op);
           appendLog_(log, op);
           seen[op.id] = true;
@@ -604,12 +610,15 @@ function applyRound_(ss, op) {
 
 // op: {sessionDate: 'yyyy-mm-dd', lifts: {squat: {weight, reps}, ...}}
 // Appends one row; dates are written as text "d.m.yyyy" like the recent rows.
-function applyRm_(ss, op) {
+function applyRm_(ss, op, again) {
   var sheet = ss.getSheetByName('rm calc');
   var dates = sheet.getRange(3, RM_DATE_COL, sheet.getLastRow() - 2, 1).getValues();
   var r = 3;
   for (var i = dates.length - 1; i >= 0; i--) {
-    if (dates[i][0] !== '') { r = i + 4; break; }
+    if (dates[i][0] === '') continue;
+    var sameDay = isoDate_(dates[i][0], ss.getSpreadsheetTimeZone()) === op.sessionDate;
+    r = again && sameDay ? i + 3 : i + 4;
+    break;
   }
   var d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(op.sessionDate || '');
   if (!d) throw new Error('bad sessionDate ' + op.sessionDate);

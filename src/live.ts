@@ -110,7 +110,9 @@ export function applyPush(doc: LiveDoc, push: LivePush, now = new Date().toISOSt
   const next: LiveDoc = { ...doc };
   if (push.close) {
     if (next.session && sessionKey(next.session) === push.close) next.session = null;
-    next.closed = { key: push.close, at: now };
+    // Left and started again before this push got out: the close belongs to the workout before, so it must not hit the new one.
+    const again = push.session && sessionKey(push.session) === push.close && push.session.startedAt <= now;
+    next.closed = { key: push.close, at: again ? new Date(Date.parse(push.session!.startedAt) - 1).toISOString() : now };
   }
   if (push.session && !isClosed(push.session, next.closed)) {
     next.session = next.session ? combine(next.session, push.session) : push.session;

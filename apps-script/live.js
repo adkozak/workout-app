@@ -91,7 +91,8 @@ var Live = (() => {
     const next = { ...doc };
     if (push.close) {
       if (next.session && sessionKey(next.session) === push.close) next.session = null;
-      next.closed = { key: push.close, at: now };
+      const again = push.session && sessionKey(push.session) === push.close && push.session.startedAt <= now;
+      next.closed = { key: push.close, at: again ? new Date(Date.parse(push.session.startedAt) - 1).toISOString() : now };
     }
     if (push.session && !isClosed(push.session, next.closed)) {
       next.session = next.session ? combine(next.session, push.session) : push.session;
