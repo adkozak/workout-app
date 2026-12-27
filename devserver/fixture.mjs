@@ -102,6 +102,32 @@ export function cycleTab(number, tm, loggedWeeks) {
   return g;
 }
 
+/**
+ * A 12-session return block, laid out like the real cycle16: the usual grid, but the
+ * weights are typed in, column B holds names instead of %, top sets are "5" (stop
+ * there) and each week has its own number of back-off sets and assistance rounds.
+ */
+export function returnTab(number, tm) {
+  const g = cycleTab(number, tm, 0);
+  g.formulas = {};
+  g.set(2, 2, 'Prior TM');
+  for (let r = 6; r <= 12; r++) for (let c = 49; c <= 57; c++) g.set(r, c, ''); // no bodyweight or standards
+  WEEK_ROWS.forEach((W, wi) => {
+    const n = wi + 2;
+    g.set(W, 2, `Sessions ${wi * 4 + 1}–${wi * 4 + 4}`);
+    DAY_COLS.forEach((c) => {
+      for (const r0 of [W + 3, W + 11]) {
+        ['Warm', 'Warm', 'Warm', 'Build', 'Build', 'Top', 'Back'].forEach((name, i) => g.set(r0 + i, c, name));
+        [3, 2, 5].forEach((reps, i) => g.set(r0 + 3 + i, c + 4, reps));
+        g.set(r0 + 6, c + 3, n);
+        for (let k = n; k < 5; k++) g.set(r0 + 6, c + 5 + k, '');
+      }
+      for (let k = n; k < 5; k++) g.set(W + 19, c + 5 + k, '');
+    });
+  });
+  return g;
+}
+
 function assistancePlan() {
   const g = new Grid('assistance plan');
   g.set(1, 1, 'current');

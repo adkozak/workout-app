@@ -53,6 +53,7 @@ export function makePackage(b, now = new Date()) {
     const o = { index: s.index, kind: s.kind, pct: s.pct, weight: s.weight, sets: s.sets, reps: s.reps };
     if (s.done !== undefined) o.done = s.done;
     if (s.actual !== undefined) o.actual = s.actual;
+    if (s.cap !== undefined) o.cap = s.cap;
     return o;
   };
   const c = b.cycle;

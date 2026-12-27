@@ -22,9 +22,9 @@ import { cancel as cancelAlarm, set as setAlarm } from '@zos/alarm';
 import { SCROLL_MODE_FREE, scrollTo, setScrollMode } from '@zos/page';
 import { log } from '@zos/utils';
 import { BasePage } from '@zeppos/zml/base-page';
-import { BAR, Store } from '../lib/store.js';
+import { BAR, Store, isAmrap } from '../lib/store.js';
 import { clock, hhmm, kg, kg1, liftName } from '../lib/format.js';
-import { e1rm, groupOf, plannedReps, plateSteps } from '../lib/shared.js';
+import { e1rm, groupOf, plannedReps, plateSteps, setLabel } from '../lib/shared.js';
 
 const logger = log.getLogger('workout');
 
@@ -241,13 +241,7 @@ function drawToast() {
   for (const w of [bg, t1, t2]) if (w) w.addEventListener(event.CLICK_UP, onTap);
 }
 
-const setLabel = (item) => {
-  const k = item.row.kind;
-  if (k === 'supplemental') return `5x5 ${item.sub + 1}/${item.row.sets}`;
-  if (k === 'warmup') return 'warm-up';
-  if (k === 'amrap') return 'AMRAP';
-  return `${Math.round((item.row.pct || 0) * 100)}%`;
-};
+const setName = (item) => setLabel(item, 'x', ' ');
 
 /** kg per side ((total - bar) / 2), the plates "20 5 2.5", and the change from the previous set ("-5 +10"). */
 function plateLines(item) {
@@ -296,7 +290,7 @@ const VIEWS = {
     const sug = store.suggestedDay();
     const d = picked || sug;
     if (!d) {
-      wrapText(60, 110, 360, 120, `All AMRAPs in ${c.name} are logged. Set up the next cycle on the phone.`, 28);
+      wrapText(60, 110, 360, 120, `Every workout in ${c.name} is logged. Set up the next cycle on the phone.`, 28);
       button(130, 300, 220, 60, 'Other day', () => setView({ name: 'days' }), { size: 26 });
       return;
     }
@@ -344,14 +338,14 @@ const VIEWS = {
   set({ item }) {
     statusLine();
     const p = store.planned(item);
-    text(60, 60, 360, 40, `${liftName(item.liftRef).toUpperCase()} · ${setLabel(item)}`, 30, ACCENT);
+    text(60, 60, 360, 40, `${liftName(item.liftRef).toUpperCase()} · ${setName(item)}`, 30, ACCENT);
     text(30, 96, 420, 92, `${kg(p.weight)}x${item.row.reps}`, 80);
     const pl = plateLines(item);
     if (pl) {
       text(40, 186, 400, 56, pl.side, 50);
       text(40, 244, 400, 36, [pl.perSide > 0 ? pl.plates : '', pl.steps].filter(Boolean).join('   '), 24, pl.changed ? GOLD : MUTED);
     }
-    if (item.row.kind === 'amrap') {
+    if (isAmrap(item.row)) {
       greenButton(90, 285, 300, 106, 'AMRAP >', () => setView({ name: 'amrap', item, reps: store.amrapInfo(item).start }), 42);
     } else {
       greenButton(90, 285, 300, 106, 'DONE', () => act(() => store.done(item)), 50);
@@ -477,12 +471,12 @@ const VIEWS = {
   },
 
   edit(v) {
-    text(100, 24, 280, 40, v.item.row.kind === 'amrap' ? 'AMRAP weight' : 'Change set', 28, ACCENT);
+    text(100, 24, 280, 40, isAmrap(v.item.row) ? 'AMRAP weight' : 'Change set', 28, ACCENT);
     stepper(v, 'weight', 80, 2.5, (x) => `${kg(x)} kg`);
-    if (v.item.row.kind !== 'amrap') stepper(v, 'reps', 180, 1, (x) => `${x} reps`);
+    if (!isAmrap(v.item.row)) stepper(v, 'reps', 180, 1, (x) => `${x} reps`);
     greenButton(90, 285, 300, 84, 'Save', () => {
       view = null;
-      if (v.item.row.kind === 'amrap') setView({ name: 'amrap', item: v.item, reps: store.amrapInfo(v.item).start, weight: v.weight });
+      if (isAmrap(v.item.row)) setView({ name: 'amrap', item: v.item, reps: store.amrapInfo(v.item).start, weight: v.weight });
       else act(() => store.logSet(v.item, v.weight, v.reps));
     }, 38);
     redButton(118, 380, 118, 56, 'Skip set', () => { view = null; act(() => store.skip(v.item)); }, 24);
@@ -588,7 +582,7 @@ const VIEWS = {
     text(40, y, 400, 34, `${sum.done} done · ${sum.changed} changed · ${sum.skipped} skipped`, 22, MUTED); y += 38;
     if (sum.hr) { text(40, y, 400, 36, `HR avg ${sum.hr.avg} · max ${sum.hr.max}`, 26, RED_T); y += 40; }
     for (const a of sum.amraps) {
-      const line = a.skipped ? `${a.name}: AMRAP skipped` : `${a.name} ${kg(a.weight)}x${a.reps}  e1RM ${kg1(a.e1rm)}${a.pr ? '  PR!' : a.repPr ? '  rep PR' : ''}`;
+      const line = a.skipped ? `${a.name}: top set skipped` : a.capped ? `${a.name} ${kg(a.weight)}x${a.reps}` : `${a.name} ${kg(a.weight)}x${a.reps}  e1RM ${kg1(a.e1rm)}${a.pr ? '  PR!' : a.repPr ? '  rep PR' : ''}`;
       text(30, y, 420, 36, line, 24, a.pr || a.repPr ? GOLD : WHITE); y += 38;
     }
     y += 6;

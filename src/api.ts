@@ -15,6 +15,8 @@ export interface SetRow {
   note: string | null;
   done?: boolean | boolean[];
   actual?: number | null;
+  /** Top set that stops at this many reps (fixed-weight blocks): not a rep-max test, so no e1RM or PRs. */
+  cap?: number;
 }
 
 export interface Lift { name: string; key: LiftKey | null; sets: SetRow[] }
@@ -38,6 +40,8 @@ export interface Cycle {
   name: string;
   number: number;
   tm: Partial<Record<LiftKey, number>>;
+  /** Weights are typed in the tab, not computed from TMs (`tm` is empty then). */
+  fixed?: boolean;
   writable: boolean;
   layoutProblems: string[];
   bodyweight: number | null;

@@ -7,7 +7,7 @@ import { enqueue as enqueueOps, onSync, syncState, type SyncState } from './queu
 import {
   assistOp, buildItems, currentItem, defaultLiftOrder, effectiveStart, entryFor, extraOp, findDay, finishTime, groupOf, isStale,
   plannedReps, plannedWeight, previousCompletion, REST_SECS, restFor, rmOp, roundOp, setOp, summaryOp, timing, timingWarning,
-  tonnage, uuid, type Entry, type Extra, type Item, type Session,
+  tonnage, uuid, type Entry, type Extra, type Item, type Session, setLabel,
 } from './session.ts';
 import { bestE1rm, e1rm, liftHistory, repPrAt, repsToBeat, sameWeekIn } from './stats.ts';
 import { AmrapPanel, BAR, LIFT_LABEL, LiftHeader, PlateStrip, Plates, Stepper, kg, kg1, shortDate } from './ui.tsx';
@@ -119,7 +119,7 @@ export function SessionView({ cfg, data, session, setSession, inventory, setInve
       const secs = restFor(item);
       setRest(secs > 0 ? { endsAt: Date.now() + secs * 1000, total: secs } : null);
     }
-    if (item.type === 'set' && item.row.kind === 'amrap' && entry?.reps && entry.status !== 'skipped' && item.liftRef.key) {
+    if (item.type === 'set' && item.row.kind === 'amrap' && item.row.cap == null && entry?.reps && entry.status !== 'skipped' && item.liftRef.key) {
       celebrate(item, entry);
     } else if (entry && entry.status !== 'skipped') {
       warn(item, entry, next);
@@ -251,7 +251,7 @@ export function SessionView({ cfg, data, session, setSession, inventory, setInve
         return (
         <section class={`card ${paused ? 'paused' : ''}`} key={lift.name}>
           <div class="lift-bar">
-            <h2>{liftName(lift)} <small class="muted">TM {kg(data.cycle.tm[lift.key!] ?? 0)}</small></h2>
+            <h2>{liftName(lift)} {lift.key && data.cycle.tm[lift.key] != null && <small class="muted">TM {kg(data.cycle.tm[lift.key]!)}</small>}</h2>
             <span class="lift-buttons">
               {pos === 0 && order.length > 1 && (
                 <button class="btn small ghost" onClick={() => setSession({ ...session, liftOrder: [...order].reverse() })}>
@@ -409,7 +409,7 @@ function SetItemView({ item, entry, open, isCurrent, planned, loading, prev, dat
 }) {
   const { row } = item;
   const perSide = (loading.total - BAR) / 2;
-  const label = row.kind === 'supplemental' ? `5×5 · ${item.sub + 1}/${row.sets}` : row.kind === 'warmup' ? 'warm-up' : row.kind === 'amrap' ? 'AMRAP' : `${Math.round((row.pct ?? 0) * 100)}%`;
+  const label = setLabel(item);
   const status = entry?.status;
   const icon = status === 'done' ? '✓' : status === 'changed' ? '✎' : status === 'skipped' ? '⤼' : isCurrent ? '▶' : '';
   const shownWeight = entry?.weight ?? planned.weight;
@@ -430,7 +430,7 @@ function SetItemView({ item, entry, open, isCurrent, planned, loading, prev, dat
         <div>
           <span class="weight">{kg(planned.weight)}</span>
           <span class="reps"> × {planned.reps}</span>
-          <span class="muted pct">{label}</span>
+          <span class="muted pct">{label}{row.cap != null && ` · stop at ${row.cap}`}</span>
         </div>
         <div class="per-side">{perSide > 0 ? <><b>{kg(perSide)}</b><small> /side</small></> : <small>bar</small>}</div>
       </div>
@@ -442,7 +442,7 @@ function SetItemView({ item, entry, open, isCurrent, planned, loading, prev, dat
         <button class="btn wide do-next" onClick={onDoNext}>▶ Do this next <small>(the app continues from here)</small></button>
       )}
       <SetActions item={item} entry={entry} planned={planned} data={data} week={week} onRecord={onRecord} />
-      {row.kind === 'amrap' && item.liftRef.key && (
+      {row.kind === 'amrap' && row.cap == null && item.liftRef.key && (
         <details class="amrap-details">
           <summary>Rep table & history</summary>
           <AmrapPanel set={{ ...row, weight: planned.weight }} lift={item.liftRef} liftKey={item.liftRef.key} list={liftHistory(data.history, item.liftRef.key)} week={week} data={data} />
@@ -456,7 +456,7 @@ function SetActions({ item, entry, planned, data, week, onRecord }: {
   item: SetItem; entry: Entry | null; planned: { weight: number; reps: string };
   data: Bootstrap; week: number; onRecord: (e: Entry | null) => void;
 }) {
-  const amrap = item.row.kind === 'amrap';
+  const amrap = item.row.kind === 'amrap' && item.row.cap == null;
   const target = plannedReps(item.row);
   const key = item.liftRef.key;
   // Start the AMRAP counter at what you did last cycle in this week, so it's a few taps either way.
@@ -482,8 +482,8 @@ function SetActions({ item, entry, planned, data, week, onRecord }: {
   ].filter((x): x is { label: string; reps: number; gold?: boolean } => !!x).sort((a, b) => a.reps - b.reps) : [];
 
   const save = () => {
-    // An AMRAP of 0 reps means the set failed: log it as skipped so it doesn't skew e1RM.
-    if (amrap && reps === 0) { onRecord({ status: 'skipped', note: note || 'failed (0 reps)', at: now() }); return; }
+    // A top set of 0 reps means it failed: log it as skipped so it doesn't skew e1RM.
+    if (item.row.kind === 'amrap' && reps === 0) { onRecord({ status: 'skipped', note: note || 'failed (0 reps)', at: now() }); return; }
     const weightChanged = Math.abs(weight - planned.weight) > 1e-9;
     const repsChanged = !amrap && reps !== target;
     onRecord({ status: weightChanged || repsChanged ? 'changed' : 'done', weight, reps, note: note || undefined, at: now() });
@@ -591,7 +591,7 @@ function AssistanceView({ day, lastTime, items, session, current, onRound, onExe
         <RoundEditor key={(openRound ?? roundTarget)!.id} round={(openRound ?? roundTarget)!} exercises={exercises}
           onDone={(detail) => { onRound((openRound ?? roundTarget)!, { status: 'done', at: new Date().toISOString(), detail }); setOpenRound(null); }} />
       )}
-      <small class="muted">Tap an exercise to change its weight/reps for the day or swap it. Rounds past 5 go to the session log only.</small>
+      <small class="muted">Tap an exercise to change its weight/reps for the day or swap it. Rounds past {day.rounds.length} go to the session log only.</small>
     </section>
   );
 }
@@ -711,7 +711,7 @@ function phaseTimes(session: Session, items: Item[]): { label: string; secs: num
     if (!e || e.status === 'open' || !e.at) continue;
     const secs = (Date.parse(e.at) - Date.parse(previousCompletion(session, e.at, it.id))) / 1000;
     const label = it.type === 'round' ? 'Assistance'
-      : `${liftName(it.liftRef)} ${it.row.kind === 'warmup' ? 'warm-up' : it.row.kind === 'supplemental' ? '5×5' : 'main + AMRAP'}`;
+      : `${liftName(it.liftRef)} ${it.row.kind === 'warmup' ? 'warm-up' : it.row.kind === 'supplemental' ? `${it.row.sets}×${it.row.reps}` : it.liftRef.sets.some((s) => s.cap != null) ? 'build + top set' : 'main + AMRAP'}`;
     out.set(label, (out.get(label) ?? 0) + secs);
   }
   return [...out].map(([label, secs]) => ({ label, secs }));
@@ -748,6 +748,7 @@ function Summary({ data, session, items, day, sync, onClose }: {
   const lastDuration = past[past.length - 1];
   const supp = setItems.filter((it) => it.row.kind === 'supplemental' && it.sub > 0 && session.entries[it.id]?.at)
     .map((it) => (Date.parse(session.entries[it.id].at) - Date.parse(previousCompletion(session, session.entries[it.id].at, it.id))) / 1000);
+  const suppRow = setItems.find((it) => it.row.kind === 'supplemental')?.row;
   const avgSupp = supp.length ? supp.reduce((a, b) => a + b, 0) / supp.length : null;
 
   return (
@@ -764,8 +765,9 @@ function Summary({ data, session, items, day, sync, onClose }: {
       {amraps.map((it) => {
         const e = entryFor(it, session, day);
         const key = it.liftRef.key!;
-        if (!e || e.status === 'skipped' || e.reps == null) return <p key={it.id} class="muted">{LIFT_LABEL[key]}: AMRAP {e?.status === 'skipped' ? 'skipped' : 'not done'}</p>;
+        if (!e || e.status === 'skipped' || e.reps == null) return <p key={it.id} class="muted">{LIFT_LABEL[key]}: {it.row.cap != null ? 'top set' : 'AMRAP'} {e?.status === 'skipped' ? 'skipped' : 'not done'}</p>;
         const w = e.weight ?? it.row.weight;
+        if (it.row.cap != null) return <p key={it.id}>{LIFT_LABEL[key]} top set: <b>{kg(w)} × {e.reps}</b></p>;
         const est = e1rm(w, e.reps);
         const list = liftHistory(data.history, key);
         const best = bestE1rm(list);
@@ -800,7 +802,7 @@ function Summary({ data, session, items, day, sync, onClose }: {
           </div>
         ))}
         <div class="facts">
-          {avgSupp != null && <span>avg 5×5 set + rest <b>{clock(avgSupp)}</b></span>}
+          {avgSupp != null && <span>avg {suppRow?.sets}×{suppRow?.reps} set + rest <b>{clock(avgSupp)}</b></span>}
           {lastDuration && <span>last logged workout {mins(lastDuration.secs)} min</span>}
         </div>
       </section>

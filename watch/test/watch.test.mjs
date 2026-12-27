@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
-import { applyPush, localDate, sessionKey } from '../lib/shared.js';
+import { createBackend } from '../../devserver/gas.mjs';
+import { fixture, returnTab } from '../../devserver/fixture.mjs';
+import { applyPush, localDate, sessionKey, setLabel } from '../lib/shared.js';
 import { b64decode, callApi, handle, makePackage, parseSetup } from '../lib/side.js';
-import { clock, newStore, startBackend, zeppFetch } from './helpers.mjs';
+import { isAmrap } from '../lib/store.js';
+import { TODAY, clock, newStore, startBackend, zeppFetch } from './helpers.mjs';
 
 let be;
 let pkg;
@@ -256,7 +259,7 @@ test('a practice workout queues nothing, is not shared, and ignores the shared w
 function playUntil(store, now, stop) {
   for (let cur = store.current(); cur && !stop(cur); cur = store.current()) {
     now.advance(90);
-    if (cur.type === 'set' && cur.row.kind === 'amrap') store.logSet(cur, store.planned(cur).weight, 8);
+    if (cur.type === 'set' && isAmrap(cur.row)) store.logSet(cur, store.planned(cur).weight, 8);
     else store.done(cur);
   }
 }
@@ -326,4 +329,37 @@ test('an AMRAP of 0 reps is logged as skipped, not as an AMRAP', () => {
   store.logSet(amrap, store.planned(amrap).weight, 0);
   assert.equal(store.entry(amrap).status, 'skipped');
   assert.equal(store.ops[store.ops.length - 1].status, 'skipped');
+});
+
+test('a return block on the watch: top sets log the plan in one tap, back-off weights stay, nothing goes to rm calc', () => {
+  const data = fixture(TODAY);
+  data.sheets.unshift(returnTab(10, { squat: 100, bench: 65, deadlift: 110, press: 50, wide_bench: 60 }).toJSON());
+  const b = createBackend(data, { token: 'dev' });
+  const now = clock();
+  const store = newStore(now);
+  store.setPackage(makePackage(b.doGet({ token: 'dev', action: 'bootstrap', name: 'cycle10' }).data));
+  store.start(1, 1);
+  const items = store.items();
+  assert.equal(items.filter((it) => it.type === 'round').length, 2);
+  const [top, benchTop] = items.filter((it) => it.type === 'set' && it.row.kind === 'amrap');
+  const backs = items.filter((it) => it.type === 'set' && it.row.kind === 'supplemental' && it.lift === 1);
+  assert.equal(isAmrap(top.row), false);
+  assert.equal(setLabel(top), 'top set');
+  assert.deepEqual(backs.map((it) => setLabel(it, 'x', ' ')), ['2x5 1/2', '2x5 2/2']);
+  const planned = backs.map((it) => store.planned(it).weight);
+  assert.ok(planned[0] > 20);
+
+  playUntil(store, now, (it) => it === top);
+  now.advance(90);
+  assert.equal(store.done(top), null, 'no PR or e1RM message');
+  assert.deepEqual([store.entry(top).status, store.entry(top).reps], ['done', 5]);
+  assert.deepEqual(backs.map((it) => store.planned(it).weight), planned, 'back-off weights do not follow the top set');
+  playUntil(store, now, (it) => it === benchTop);
+  now.advance(90);
+  store.logSet(benchTop, store.planned(benchTop).weight, 3);
+  assert.equal(store.entry(benchTop).status, 'changed', 'fewer reps than the plan is a change');
+  playUntil(store, now, () => false);
+  store.finish();
+  assert.deepEqual(store.summary().amraps.map((a) => [a.reps, a.capped, a.e1rm]), [[5, true, undefined], [3, true, undefined]]);
+  assert.ok(!store.ops.some((o) => o.type === 'rm'));
 });

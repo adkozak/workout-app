@@ -73,3 +73,11 @@ One row per app action: op id, logged at, session date, cycle, week, day, slot, 
 
 ## hr (created by the app)
 Heart rate samples from the watch, about one every 5 s: session date, started at, time, secs since start, bpm. Written in batches of about 5 minutes.
+
+## Fixed-weight blocks (cycle16, the 12-session return block)
+Same grid as cycle15, but the weights are typed in instead of computed from the TMs. The app treats a tab this way when none of its main, top or back-off weights is a formula; one missing formula in a normal cycle is still reported as a layout problem.
+- Row 2 is labelled "Prior TM" and is only a reminder: the app doesn't use it. There is no bodyweight/standards block (the app takes those from the cycle before).
+- Column B of each block holds Warm / Build / Top / Back instead of %. Lifts are identified by name.
+- The top set (W+8, W+16) has Reps "5", not "5+": stop there. The app logs the actual reps in the tab, but doesn't treat it as an AMRAP: no e1RM, no PRs, no rm calc row.
+- The number of back-off sets can differ per session (2 to 5 in cycle16), and so can the number of assistance rounds (5 throughout in cycle16). The app follows the sets column and the number of checkboxes.
+- The next-cycle wizard refuses to copy such a tab.

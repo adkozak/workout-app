@@ -248,12 +248,12 @@ export function App() {
       <PlateStrip inventory={inventory} onChange={setInventory} />
       {trained && <p class="muted small-note">Last workout {shortDate(trained)} · {daysBetween(trained, today)} days ago</p>}
       {chosen && chosenDay && chosenDay.assistance.length > 0 && data.cycle.writable && (
-        <AssistPlan day={chosenDay} archive={archive} assist={assist} trained={trained} today={today}
+        <AssistPlan day={chosenDay} asPlanned={data.cycle.fixed} archive={archive} assist={assist} trained={trained} today={today}
           onSave={(a, v) => planAssistance(chosen.week, chosen.day, a, v)} />
       )}
       {chosen && chosenDay ? <DayView day={chosenDay} week={chosen.week} data={data} inventory={inventory} /> : (
         <section class="card">
-          <p>All AMRAPs in {data.cycle.name} are logged.</p>
+          <p>Every workout in {data.cycle.name} is logged.</p>
           <button class="btn primary wide" onClick={() => go('cycle')}>Set up the next cycle</button>
         </section>
       )}
@@ -302,7 +302,7 @@ function LiftView({ lift, week, data, inventory }: { lift: Lift; week: number; d
       <LiftHeader lift={lift} list={list} data={data} />
       {lift.sets.map((s, i) => (
         <SetView key={s.index} set={s} loading={loadings[i]}>
-          {s.kind === 'amrap' && lift.key && (
+          {s.kind === 'amrap' && s.cap == null && lift.key && (
             <AmrapPanel set={s} lift={lift} liftKey={lift.key} list={list} week={week} data={data} />
           )}
         </SetView>

@@ -60,7 +60,7 @@ export function LiftHeader({ lift, list, data, hideTitle }: { lift: Lift; list: 
           {first && first !== best && (
             <span>+{kg1(best.e1rm - first.e1rm)} kg since {shortDate(first.date)} ({Math.round((best.e1rm / first.e1rm - 1) * 100)}%)</span>
           )}
-          <span>AMRAP #{list.length + 1} on this lift</span>
+          {!lift.sets.some((s) => s.cap != null) && <span>AMRAP #{list.length + 1} on this lift</span>}
         </div>
       )}
       {list.length > 2 && <Sparkline values={list.map((a) => a.e1rm)} />}
@@ -91,6 +91,7 @@ export function SetView({ set, loading, children }: { set: SetRow; loading: Load
           <span class="weight">{kg(set.weight)}</span>
           <span class="reps"> × {label}</span>
           {set.pct != null && <span class="muted pct">{Math.round(set.pct * 100)}%</span>}
+          {set.cap != null && <span class="muted pct">top set · stop at {set.cap}</span>}
         </div>
         <div class="per-side">
           {perSide > 0 ? <><b>{kg(perSide)}</b><small> /side</small></> : <small>bar</small>}

@@ -332,11 +332,20 @@ export function assistOp(
   };
 }
 
-/** One rm calc row for the session: the AMRAP of each lift, at the weight actually lifted. */
+/** Short name of a set: "warm-up", "85%", "AMRAP", "5×5 · 2/5", or "top set" / "build" in a fixed-weight block. */
+export function setLabel(item: Item & { type: 'set' }, times = '×', sep = ' · '): string {
+  const { row } = item;
+  if (row.kind === 'supplemental') return `${row.sets}${times}${row.reps}${sep}${item.sub + 1}/${row.sets}`;
+  if (row.kind === 'warmup') return 'warm-up';
+  if (row.kind === 'amrap') return row.cap != null ? 'top set' : 'AMRAP';
+  return row.pct != null ? `${Math.round(row.pct * 100)}%` : 'build';
+}
+
+/** One rm calc row for the session: the AMRAP of each lift, at the weight actually lifted. Capped top sets say nothing about the max. */
 export function rmOp(items: Item[], session: Session, day: Day): Op | null {
   const lifts: Partial<Record<LiftKey, { weight: number; reps: number }>> = {};
   for (const it of items) {
-    if (it.type !== 'set' || it.row.kind !== 'amrap' || !it.liftRef.key) continue;
+    if (it.type !== 'set' || it.row.kind !== 'amrap' || it.row.cap != null || !it.liftRef.key) continue;
     const e = entryFor(it, session, day);
     if (e && e.status !== 'skipped' && e.reps != null) lifts[it.liftRef.key] = { weight: e.weight ?? it.row.weight, reps: e.reps };
   }

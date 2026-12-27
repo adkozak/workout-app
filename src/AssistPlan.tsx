@@ -17,7 +17,9 @@ const current = (a: Assistance): Values => ({ weight: typeof a.weight === 'numbe
  * Before a workout: each assistance exercise with its recent history, target
  * range and a suggestion for today. Saving writes weight/reps to the cycle tab.
  */
-export function AssistPlan({ day, archive, assist, trained, today, onSave }: {
+export function AssistPlan({ day, asPlanned = false, archive, assist, trained, today, onSave }: {
+  /** The tab already plans every session (fixed-weight block): show its numbers, suggest nothing else. */
+  asPlanned?: boolean;
   day: Day; archive: Archive | null; assist: Map<string, AssistDone[]>; trained: string | null; today: string;
   onSave: (a: Assistance, v: Values) => void;
 }) {
@@ -25,7 +27,8 @@ export function AssistPlan({ day, archive, assist, trained, today, onSave }: {
   const rows = day.assistance.map((a) => {
     const hist = assist.get(normName(a.name)) ?? [];
     const range = rangeFor(a.name, plan);
-    return { a, hist, range, sug: suggestAssist(hist, range, today, trained) };
+    const planned = asPlanned && a.reps != null;
+    return { a, hist, range, sug: planned ? { ...current(a), kind: 'repeat' as const, why: 'as planned in the sheet' } : suggestAssist(hist, range, today, trained) };
   });
   const pending = rows.filter((r) => r.sug.reps != null && !same(current(r.a), r.sug));
 
@@ -68,7 +71,7 @@ function Exercise({ a, hist, range, sug, today, onSave }: {
           <button class="btn small primary" onClick={() => onSave({ weight: sug.weight, reps: sug.reps })}>Use</button>
         </div>
       )}
-      {sug.reps != null && same(now, sug) && <small class="up">✓ matches the suggestion: {sug.why}</small>}
+      {sug.reps != null && same(now, sug) && <small class="up">✓ {sug.why === 'as planned in the sheet' ? sug.why : `matches the suggestion: ${sug.why}`}</small>}
       {editing && <Editor values={now.reps == null && now.weight == null ? { weight: sug.weight, reps: sug.reps } : now} step={weightStep(hist)} onSave={(v) => { onSave(v); setEditing(false); }} />}
       {recent.length > 0 && (
         <table class="rep-table assist-hist">

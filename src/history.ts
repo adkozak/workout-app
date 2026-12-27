@@ -49,10 +49,15 @@ function logKey(r: LogRow): string | null {
 }
 
 function sheetAmraps(day: Day): { key: LiftKey; weight: number; reps: number }[] {
-  const out: { key: LiftKey; weight: number; reps: number }[] = [];
+  return topSets(day).filter((s) => !s.capped).map(({ key, weight, reps }) => ({ key, weight, reps }));
+}
+
+/** The logged top set of each lift; `capped` ones stop at a rep count instead of going to the max. */
+export function topSets(day: Day): { key: LiftKey; weight: number; reps: number; capped: boolean }[] {
+  const out: { key: LiftKey; weight: number; reps: number; capped: boolean }[] = [];
   for (const l of day.lifts) {
     const s = l.sets.find((x) => x.kind === 'amrap');
-    if (l.key && s && typeof s.actual === 'number') out.push({ key: l.key, weight: s.weight, reps: s.actual });
+    if (l.key && s && typeof s.actual === 'number') out.push({ key: l.key, weight: s.weight, reps: s.actual, capped: s.cap != null });
   }
   return out;
 }

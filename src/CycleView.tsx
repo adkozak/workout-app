@@ -25,7 +25,9 @@ export function CycleView({ cfg, data, archive, sessions, today, onCreated }: Pr
     <>
       <CurrentCycle cycle={data.cycle} sessions={sessions} />
       {newestStarted
-        ? <NewCycle cfg={cfg} data={data} from={newest} sessions={sessions} today={today} onCreated={onCreated} />
+        ? newest.fixed
+          ? <section class="card"><h2>Next: cycle{newest.number + 1}</h2><p class="muted">{newest.name} has its own fixed weights, so the app can't copy it into a new cycle with training maxes.</p></section>
+          : <NewCycle cfg={cfg} data={data} from={newest} sessions={sessions} today={today} onCreated={onCreated} />
         : <section class="card"><h2>{newest.name} is set up</h2><p class="muted">It becomes today's cycle once {data.cycle.name} is done.</p></section>}
       <TmHistory data={data} />
     </>
@@ -43,6 +45,7 @@ function CurrentCycle({ cycle, sessions }: { cycle: Cycle; sessions: PastSession
         <span class="muted">{done}/{total} workouts</span>
       </div>
       <div class="facts">
+        {cycle.fixed && <span>Fixed weights from the sheet, no training maxes</span>}
         {LIFTS.filter((k) => cycle.tm[k] != null).map((k) => <span key={k}>{LIFT_LABEL[k]} <b>{kg(cycle.tm[k]!)}</b></span>)}
       </div>
       <table class="rep-table cycle-grid">

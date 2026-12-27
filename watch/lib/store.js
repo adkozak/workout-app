@@ -23,6 +23,9 @@ const MAX_OPS_PER_SYNC = 40;
 
 const iso = (ms) => new Date(ms).toISOString();
 
+/** A set done for max reps. Capped top sets (fixed-weight blocks) stop at row.cap: logged like any other set. */
+export const isAmrap = (row) => row.kind === 'amrap' && row.cap == null;
+
 export class Store {
   /**
    * @param {{ get(key: string): any, set(key: string, value: any): void }} storage
@@ -243,7 +246,7 @@ export class Store {
       if (secs > 0 && this.current()) this.startRest(secs);
       else this.endRest();
     }
-    if (item.type === 'set' && item.row.kind === 'amrap' && entry.reps != null && item.liftRef.key) return this.celebrate(item, entry);
+    if (item.type === 'set' && isAmrap(item.row) && entry.reps != null && item.liftRef.key) return this.celebrate(item, entry);
     const w = timingWarning(item, timing(this.session, entry.at, item.id).secsSincePrevious, this.items(), this.session, day);
     if (w && w.kind === 'double') {
       return { kind: 'double', text: `Two sets ${w.secs}s apart`, sub: 'Double tap? Tap to undo', action: () => this.undo() };
@@ -274,18 +277,18 @@ export class Store {
   logSet(item, weight, reps) {
     if (item.type === 'set' && item.row.kind === 'amrap' && !reps) return this.skip(item); // 0 reps: failed, not an AMRAP
     const p = this.planned(item);
-    const changed = Math.abs(weight - p.weight) > 1e-9 || (item.row.kind !== 'amrap' && reps !== plannedReps(item.row));
+    const changed = Math.abs(weight - p.weight) > 1e-9 || (!isAmrap(item.row) && reps !== plannedReps(item.row));
     return this.record(item, { status: changed ? 'changed' : 'done', weight, reps, at: iso(this.now()) });
   }
 
-  /** Skip a set. For a 5x5 set, offers to skip the ones left too (stopping the 5x5 early). */
+  /** Skip a set. For a back-off set (5x5), offers to skip the ones left too. */
   skip(item) {
     const fb = this.record(item, { status: 'skipped', at: iso(this.now()) });
     if (item.type !== 'set' || item.row.kind !== 'supplemental') return fb;
     const left = this.items().filter((it) => it.type === 'set' && it.lift === item.lift && it.set === item.set && !this.entry(it));
     if (!left.length) return fb;
     return {
-      kind: 'info', text: '5x5 set skipped', sub: `Tap to skip the other ${left.length} too`,
+      kind: 'info', text: `${item.row.sets}x${item.row.reps} set skipped`, sub: `Tap to skip the other ${left.length} too`,
       action: () => { for (const it of left) if (!this.entry(it)) this.record(it, { status: 'skipped', at: iso(this.now()) }); return null; },
     };
   }
@@ -516,6 +519,7 @@ export class Store {
       const e = this.entry(it);
       if (!e || e.status === 'skipped' || e.reps == null) return { name: liftName(it.liftRef), skipped: true };
       const w = e.weight != null ? e.weight : it.row.weight;
+      if (!isAmrap(it.row)) return { name: liftName(it.liftRef), weight: w, reps: e.reps, capped: true };
       const est = e1rm(w, e.reps);
       const list = this.amrapList(it.liftRef.key);
       const best = bestE1rm(list), pr = repPrAt(list, w);

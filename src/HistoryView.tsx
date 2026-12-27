@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'preact/hooks';
 import type { LiftKey, SetRow } from './api.ts';
-import type { LogRow, PastSession } from './history.ts';
+import { topSets, type LogRow, type PastSession } from './history.ts';
 import { LIFT_LABEL, kg, kg1, shortDate } from './ui.tsx';
 
 const weekday = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' });
@@ -14,7 +14,7 @@ export function sessionTitle(s: PastSession): string {
 
 export function HistoryList({ sessions, go }: { sessions: PastSession[]; go: (hash: string) => void }) {
   const [lift, setLift] = useState<LiftKey | null>(null);
-  const shown = useMemo(() => [...sessions].reverse().filter((s) => !lift || s.amraps.some((a) => a.key === lift)), [sessions, lift]);
+  const shown = useMemo(() => [...sessions].reverse().filter((s) => !lift || s.amraps.some((a) => a.key === lift) || cappedTops(s).some((a) => a.key === lift)), [sessions, lift]);
   const groups: { title: string; items: PastSession[] }[] = [];
   const firstTab = sessions.find((s) => s.cycle)?.date ?? '';
   for (const s of shown) {
@@ -41,7 +41,8 @@ export function HistoryList({ sessions, go }: { sessions: PastSession[]; go: (ha
                 {s.amraps.map((a) => (
                   <span key={a.key}>{LIFT_LABEL[a.key]} {kg(a.weight)}×{a.reps}{a.pr && <b class="pr-star"> ★</b>}</span>
                 ))}
-                {!s.amraps.length && <span class="muted">no AMRAP logged</span>}
+                {cappedTops(s).map((a) => <span key={a.key}>{LIFT_LABEL[a.key]} {kg(a.weight)}×{a.reps}</span>)}
+                {!s.amraps.length && !cappedTops(s).length && <span class="muted">no AMRAP logged</span>}
               </span>
               <span class="hist-side">
                 {(s.summary?.tonnage ?? s.tonnage) ? <small>{tons(s.summary?.tonnage ?? s.tonnage!)}</small> : null}
@@ -62,7 +63,11 @@ function rankAtTime(sessions: PastSession[], s: PastSession, key: LiftKey, value
   return { rank: earlier.filter((v) => v > value).length + 1, of: earlier.length + 1 };
 }
 
-const KIND_LABEL: Record<SetRow['kind'], string> = { warmup: 'warm-up', main: 'main', amrap: 'AMRAP', supplemental: '5×5' };
+const kindLabel = (s: SetRow) => (s.kind === 'supplemental' ? `${s.sets}×${s.reps}`
+  : s.kind === 'amrap' ? (s.cap != null ? 'top set' : 'AMRAP') : s.kind === 'warmup' ? 'warm-up' : 'main');
+
+/** Top sets of a fixed-weight block, which stop at a rep count (no e1RM, no PR). */
+const cappedTops = (s: PastSession) => (s.detail ? topSets(s.detail).filter((t) => t.capped) : []);
 
 function setStatus(s: SetRow): { text: string; cls: string } {
   if (s.kind === 'amrap') return s.actual != null ? { text: `${s.actual} reps`, cls: 'up' } : { text: '–', cls: 'muted' };
@@ -125,7 +130,7 @@ export function SessionDetail({ sessions, id, go }: { sessions: PastSession[]; i
                 const st = setStatus(x);
                 return (
                   <tr key={x.index} class={x.kind === 'amrap' ? 'pr' : ''}>
-                    <td class="muted">{KIND_LABEL[x.kind]}</td>
+                    <td class="muted">{kindLabel(x)}</td>
                     <td>{kg(x.weight)} × {x.kind === 'supplemental' ? `${x.sets}×${x.reps}` : x.reps}</td>
                     <td class={st.cls}>{st.text}</td>
                     <td class="muted note-cell">{x.note?.replace(/^app: /, '') ?? ''}</td>

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Assistance, Cycle, Day, History, LiftKey, SetRow } from './api.ts';
 import {
-  amrapGrid, assistanceLog, buildSessions, overview, parseRange, proposeTms, rangeFor, repPrBoard, stalled,
+  amrapGrid, assistanceLog, buildSessions, overview, parseRange, proposeTms, rangeFor, repPrBoard, stalled, topSets,
   standardsProgress, suggestAssist, type AssistDone, type PastSession,
 } from './history.ts';
 import { e1rm, type Amrap } from './stats.ts';
@@ -168,4 +168,18 @@ test('AMRAP grid, stall and rep PR board', () => {
   assert.equal(stalled(g), true);
   const a = (weight: number, reps: number, date = '2026-01-01'): Amrap => ({ date, weight, reps, e1rm: e1rm(weight, reps) });
   assert.deepEqual(repPrBoard([a(100, 5), a(100, 7), a(90, 10)]).map((x) => `${x.weight}x${x.reps}`), ['100x7', '90x10']);
+});
+
+test('capped top sets count as training but not as AMRAPs', () => {
+  const c = cycle(16, [[day(1, [['squat', 80, 5], ['bench', 50, 5]])]]);
+  for (const l of c.weeks[0].days[0].lifts) l.sets[5].cap = 5;
+  const c15 = cycle(15, [[day(1, [['squat', 95, 8]])]]);
+  const h = { sessions: [{ row: 3, date: '2026-09-01', lifts: { squat: { weight: 95, reps: 8 } } }], trainingMaxes: [], log: [] };
+  const s = buildSessions(h, [c, c15]);
+  assert.equal(s.length, 2);
+  const s16 = s.find((x) => x.cycle === 'cycle16')!;
+  assert.deepEqual(s16.amraps, []);
+  assert.ok(s16.tonnage! > 0);
+  assert.deepEqual(topSets(s16.detail!).map((t) => [t.key, t.weight, t.reps, t.capped]), [['squat', 80, 5, true], ['bench', 50, 5, true]]);
+  assert.deepEqual(amrapGrid([c15, c], 'squat').map((g) => g.cycle), ['cycle15']);
 });

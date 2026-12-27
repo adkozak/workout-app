@@ -55,7 +55,7 @@ export function sameWeekIn(cycle: Cycle | null, week: number, key: LiftKey): { w
   for (const d of w?.days ?? []) {
     for (const l of d.lifts) {
       if (l.key !== key) continue;
-      const s = l.sets.find((x) => x.kind === 'amrap');
+      const s = l.sets.find((x) => x.kind === 'amrap' && x.cap == null);
       if (s?.actual != null) return { weight: s.weight, reps: s.actual };
     }
   }

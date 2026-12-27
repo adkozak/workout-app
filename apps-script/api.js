@@ -51,9 +51,15 @@ function doGet(e) {
         var read = cycleReader_(ss);
         var cycle = currentCycle_(ss, e.parameter.name, read);
         var prev = 'cycle' + (cycle.number - 1);
+        var previous = ss.getSheetByName(prev) ? read(prev) : null;
+        if (cycle.fixed && previous) {
+          // These tabs have no bodyweight/standards block of their own.
+          if (cycle.bodyweight == null) cycle.bodyweight = previous.bodyweight;
+          if (!cycle.standards) cycle.standards = previous.standards;
+        }
         return {
           cycle: cycle,
-          previous: ss.getSheetByName(prev) ? read(prev) : null,
+          previous: previous,
           history: readHistory_(ss)
         };
       }
@@ -213,8 +219,31 @@ function firstSetRow_(week, lift) {
   return WEEK_ROWS[week - 1] + (lift === 1 ? 3 : 11);
 }
 
+/** "Wide bench" -> 'wide_bench'; null for a name that isn't one of the five lifts. */
+function liftKey_(name) {
+  var k = String(name).trim().toLowerCase().replace(/\s+/g, '_');
+  return Object.keys(TM_COLS).some(function (c) { return TM_COLS[c] === k; }) ? k : null;
+}
+
+/**
+ * A block with its weights typed in (like the 12-session return block in cycle16)
+ * instead of computed from the training maxes: not one main, top or back-off weight
+ * is a formula. A single overwritten formula in a normal cycle doesn't count; that
+ * is still reported as a layout problem.
+ */
+function fixedWeights_(f) {
+  return WEEK_ROWS.every(function (w, wi) {
+    return DAY_COLS.every(function (c) {
+      return [1, 2].every(function (lift) {
+        return [3, 4, 5, 6].every(function (i) { return !f[firstSetRow_(wi + 1, lift) + i - 1][c]; });
+      });
+    });
+  });
+}
+
 function layoutProblems_(v, f) {
   var problems = [];
+  var fixed = fixedWeights_(f);
   WEEK_ROWS.forEach(function (w, wi) {
     DAY_COLS.forEach(function (c, di) {
       var where = 'week ' + (wi + 1) + ' day ' + (di + 1) + ': ';
@@ -222,9 +251,12 @@ function layoutProblems_(v, f) {
       [1, 2].forEach(function (lift) {
         var nameRow = liftNameRow_(wi + 1, lift);
         if (!v[nameRow - 1][c - 1]) problems.push(where + 'no lift name at ' + colLetter_(c) + nameRow);
+        else if (fixed && !liftKey_(v[nameRow - 1][c - 1])) problems.push(where + 'unknown lift "' + v[nameRow - 1][c - 1] + '" at ' + colLetter_(c) + nameRow);
         for (var i = 3; i < 7; i++) {
           var r = firstSetRow_(wi + 1, lift) + i;
-          if (!/MROUND\(.*\$[C-G]\$2/i.test(f[r - 1][c])) problems.push(where + 'no TM formula at ' + colLetter_(c + 1) + r);
+          if (fixed) {
+            if (typeof v[r - 1][c] !== 'number' || v[r - 1][c] <= 0) problems.push(where + 'no weight at ' + colLetter_(c + 1) + r);
+          } else if (!/MROUND\(.*\$[C-G]\$2/i.test(f[r - 1][c])) problems.push(where + 'no TM formula at ' + colLetter_(c + 1) + r);
         }
       });
       if (String(v[w + 18][c + 1]).toLowerCase() !== 'weight') problems.push(where + 'no assistance header at ' + colLetter_(c + 2) + (w + 19));
@@ -243,8 +275,11 @@ function readCycle_(ss, name) {
   var cell = function (r, c) { return v[r - 1][c - 1]; };
   var note = function (r, c) { return notes[r - 1][c - 1] || null; };
 
+  // With fixed weights row 2 only recalls the TMs from before; nothing is computed from
+  // them, so tm stays empty and the apps use the weights as typed.
+  var fixed = fixedWeights_(f);
   var tm = {};
-  Object.keys(TM_COLS).forEach(function (col) {
+  if (!fixed) Object.keys(TM_COLS).forEach(function (col) {
     var x = cell(2, col.charCodeAt(0) - 64); // already in the grid: no extra sheet call
     if (typeof x === 'number') tm[TM_COLS[col]] = x;
   });
@@ -254,6 +289,7 @@ function readCycle_(ss, name) {
     name: name,
     number: cycleNumber_(name),
     tm: tm,
+    fixed: fixed,
     writable: cycleNumber_(name) >= MIN_WRITABLE_CYCLE && problems.length === 0,
     layoutProblems: problems,
     bodyweight: typeof cell(6, 50) === 'number' ? cell(6, 50) : null, // AX6
@@ -283,8 +319,11 @@ function readCycle_(ss, name) {
           };
           if (kind === 'amrap') {
             s.actual = typeof cell(r, c + 5) === 'number' ? cell(r, c + 5) : null;
+            // "5" and not "5+": a top set that stops there, so not a rep-max test.
+            if (fixed && /^\d+$/.test(s.reps)) s.cap = Number(s.reps);
           } else if (kind === 'supplemental') {
-            s.done = [0, 1, 2, 3, 4].map(function (k) { return cell(r, c + 5 + k) === true; });
+            s.done = [0, 1, 2, 3, 4].filter(function (k) { return !fixed || typeof cell(r, c + 5 + k) === 'boolean'; })
+              .map(function (k) { return cell(r, c + 5 + k) === true; });
           } else {
             s.done = cell(r, c + 5) === true;
           }
@@ -292,7 +331,7 @@ function readCycle_(ss, name) {
         }
         return {
           name: cell(liftNameRow_(wi + 1, lift), c),
-          key: tmMatch ? TM_COLS[tmMatch[1]] : null,
+          key: tmMatch ? TM_COLS[tmMatch[1]] : fixed ? liftKey_(cell(liftNameRow_(wi + 1, lift), c)) : null,
           sets: sets
         };
       });
@@ -320,7 +359,9 @@ function readCycle_(ss, name) {
         day: di + 1,
         lifts: lifts,
         assistance: assistance,
-        rounds: [0, 1, 2, 3, 4].map(function (k) { return cell(hr, c + 5 + k) === true; }),
+        // A fixed-weight block plans fewer rounds in some weeks: as many as it has checkboxes.
+        rounds: [0, 1, 2, 3, 4].filter(function (k) { return !fixed || typeof cell(hr, c + 5 + k) === 'boolean'; })
+          .map(function (k) { return cell(hr, c + 5 + k) === true; }),
         assistanceNote: cell(hr, c + 10) || null
       };
     });
@@ -576,6 +617,9 @@ function applyNewCycle_(ss, op) {
   if (cycleNumber_(op.name) !== cycleNumber_(op.from) + 1) throw new Error('new cycle must follow ' + op.from);
   if (ss.getSheetByName(op.name)) throw new Error(op.name + ' already exists');
   var src = writableSheet_(ss, op.from);
+  if (fixedWeights_(src.getRange(1, 1, BLOCK_ROWS, BLOCK_COLS).getFormulas())) {
+    throw new Error(op.from + ' has fixed weights; a cycle copied from it would ignore the new TMs');
+  }
   var sheet = ss.insertSheet(op.name, 0, { template: src });
   Object.keys(TM_COLS).forEach(function (col) {
     var x = op.tm && op.tm[TM_COLS[col]];

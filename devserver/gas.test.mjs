@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { buildTarget } from '../scripts/gen.mjs';
 import { createBackend } from './gas.mjs';
-import { cycleTab, fixture } from './fixture.mjs';
+import { cycleTab, fixture, returnTab } from './fixture.mjs';
 
 const T = 'dev';
 const fresh = () => createBackend(fixture(new Date('2026-09-29T12:00:00Z')), { token: T });
@@ -175,4 +175,68 @@ test('new_cycle copies the tab first, sets TMs, clears what was logged and becom
   assert.equal(src.getRange(24, 10).getValue(), 4);
   // Nothing logged in cycle10 yet and cycle9 unfinished, but it was made to be trained next.
   assert.equal(b.doGet({ token: T, action: 'bootstrap' }).data.cycle.name, 'cycle10');
+});
+
+const TM = { squat: 100, bench: 65, deadlift: 110, press: 50, wide_bench: 60 };
+/** cycle8-9 done or under way, and a fixed-weight cycle10. */
+const withReturnBlock = () => {
+  const data = fixture(new Date('2026-09-29T12:00:00Z'));
+  data.sheets.unshift(returnTab(10, TM).toJSON());
+  return createBackend(data, { token: T });
+};
+
+test('a block with typed-in weights is writable: weights as typed, capped top sets, its own back-off sets and rounds', () => {
+  const b = withReturnBlock();
+  const { cycle: c, history } = b.doGet({ token: T, action: 'bootstrap', name: 'cycle10' }).data;
+  assert.ok(c.writable, c.layoutProblems.join('; '));
+  assert.equal(c.fixed, true);
+  assert.deepEqual(c.tm, {}, 'the prior TMs are not used');
+  assert.deepEqual(history.trainingMaxes[0].tm, {});
+  const [squat, bench] = c.weeks[0].days[0].lifts;
+  assert.deepEqual([squat.key, bench.key, c.weeks[0].days[2].lifts[0].key], ['squat', 'bench', 'wide_bench']);
+  assert.deepEqual([squat.sets[5].weight, squat.sets[5].reps, squat.sets[5].cap, squat.sets[5].actual], [85, '5', 5, null]);
+  assert.equal(squat.sets[3].pct, null);
+  assert.deepEqual(c.weeks.map((w) => [w.days[0].rounds.length, w.days[0].lifts[0].sets[6].sets, w.days[0].lifts[0].sets[6].done.length]), [[2, 2, 2], [3, 3, 3], [4, 4, 4]]);
+  // Bodyweight and standards come from the cycle before.
+  assert.equal(c.bodyweight, 82);
+  assert.equal(c.standards.levels.length, 3);
+  // Normal cycles are read as before.
+  const c9 = b.doGet({ token: T, action: 'cycle', name: 'cycle9' }).data;
+  assert.equal(c9.fixed, false);
+  assert.equal(c9.weeks[0].days[0].lifts[0].sets[5].cap, undefined);
+  assert.equal(c9.weeks[0].days[0].rounds.length, 5);
+});
+
+test('a return block takes sets, fewer reps and rounds; it cannot be copied into a new cycle', () => {
+  const b = withReturnBlock();
+  const op = (id, extra) => ({ id, type: 'set', cycle: 'cycle10', week: 1, day: 1, lift: 1, status: 'done', ...extra });
+  const r = b.doPost({ token: T, ops: [
+    op('a', { set: 0 }), op('b', { set: 5, actualWeight: 85, actualReps: 4, status: 'changed' }), op('c', { set: 6, sub: 1 }),
+    { id: 'd', type: 'assist_round', cycle: 'cycle10', week: 1, day: 1, index: 1, done: true },
+    { id: 'e', type: 'new_cycle', name: 'cycle11', from: 'cycle10', tm: TM },
+  ] });
+  assert.deepEqual(r.data.results.map((x) => x.status), ['applied', 'applied', 'applied', 'applied', 'error']);
+  assert.match(r.data.results[4].error, /fixed weights/);
+  assert.equal(b.ss.getSheetByName('cycle11'), null);
+  const c = b.doGet({ token: T, action: 'bootstrap' }).data.cycle;
+  assert.equal(c.name, 'cycle10');
+  const d = c.weeks[0].days[0];
+  assert.equal(d.lifts[0].sets[0].done, true);
+  assert.equal(d.lifts[0].sets[5].actual, 4);
+  assert.deepEqual(d.lifts[0].sets[6].done, [false, true]);
+  assert.deepEqual(d.rounds, [false, true]);
+});
+
+test('one overwritten formula in a normal cycle is still a layout problem, and so is a bad return block', () => {
+  const data = fixture();
+  delete data.sheets.find((s) => s.name === 'cycle9').formulas['10,3'];
+  const c9 = createBackend(data, { token: T }).doGet({ token: T, action: 'cycle', name: 'cycle9' }).data;
+  assert.equal(c9.writable, false);
+  assert.deepEqual(c9.layoutProblems, ['week 1 day 1: no TM formula at C10']);
+
+  const b = withReturnBlock();
+  b.ss.getSheetByName('cycle10').getRange(12, 3).setValue('');
+  b.ss.getSheetByName('cycle10').getRange(5, 2).setValue('Leg press');
+  const c10 = b.doGet({ token: T, action: 'cycle', name: 'cycle10' }).data;
+  assert.deepEqual(c10.layoutProblems, ['week 1 day 1: unknown lift "Leg press" at B5', 'week 1 day 1: no weight at C12']);
 });
