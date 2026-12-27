@@ -1,19 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { ComponentChildren } from 'preact';
 import type { Assistance, Bootstrap, Config, Day } from './api.ts';
 import { confetti, goBeep, restOver, tap, unlockAudio } from './fx.ts';
-import { planLoadings, plateSteps, type Inventory, type Loading } from './plates.ts';
+import { planLoadings, type Inventory, type Loading } from './plates.ts';
 import { enqueue as enqueueOps, onSync, syncState, type SyncState } from './queue.ts';
 import {
-  assistOp, buildItems, carriedDetail, currentItem, defaultLiftOrder, effectiveStart, entryFor, extraOp, findDay, finishTime, groupOf, holdSecs, isStale,
-  plannedReps, plannedWeight, previousCompletion, REST_SECS, restFor, rmOp, roundOp, setOp, summaryOp, timing, timingWarning,
-  tonnage, uuid, type Entry, type Extra, type Item, type Session, setLabel,
+  assistOp, buildItems, carriedDetail, currentItem, defaultLiftOrder, effectiveStart, entryFor, exercisesToday, extraOp, findDay, finishTime, groupOf, isStale,
+  plannedReps, plannedWeight, previousCompletion, REST_SECS, restFor, rmOp, roundActual, roundOp, setOp, summaryOp, timing, timingWarning,
+  tonnage, uuid, type Entry, type Extra, type Item, type Session,
 } from './session.ts';
-import { bestE1rm, e1rm, liftHistory, repPrAt, repsToBeat, sameWeekIn } from './stats.ts';
-import { AmrapPanel, BAR, LIFT_LABEL, LiftHeader, PlateStrip, Plates, Stepper, kg, kg1, shortDate } from './ui.tsx';
+import { bestE1rm, e1rm, liftHistory, repPrAt, sameWeekIn } from './stats.ts';
+import { AmrapPanel, BAR, LIFT_LABEL, LiftHeader, PlateStrip, Stepper, kg, kg1, shortDate } from './ui.tsx';
+import { ExerciseTabs, liftName, NowRound, NowSet, RoundTable, SetGrid, type RoundItem, type SetItem } from './workout.tsx';
 
-type SetItem = Item & { type: 'set' };
-type RoundItem = Item & { type: 'round' };
 interface Rest { endsAt: number; total: number }
 interface Toast { text: string; sub?: string; actions?: { label: string; run: () => void }[] }
 
@@ -32,7 +30,6 @@ interface Props {
   watchHr: { bpm: number; at: string } | null;
 }
 
-const liftName = (l: { key: string | null; name: string }) => (l.key ? LIFT_LABEL[l.key] : l.name);
 const mins = (secs: number) => Math.round(secs / 60);
 const clock = (secs: number) => {
   const s = Math.max(0, Math.round(secs));
@@ -56,7 +53,11 @@ export function SessionView({ cfg, data, session, setSession, inventory, setInve
   const order = session.liftOrder ?? (day ? defaultLiftOrder(day) : []);
   const rounds = session.roundCount ?? day?.rounds.length ?? 0;
   const items = useMemo(() => (day ? buildItems(day, order, rounds) : []), [day, order.join(), rounds]);
+  /** A set or round tapped to correct it or do it next. */
   const [editing, setEditing] = useState<string | null>(null);
+  /** An exercise tapped at the top; null follows the workout. */
+  const [look, setLook] = useState<string | null>(null);
+  const [swapping, setSwapping] = useState<number | null>(null);
   const [rest, setRest] = useState<Rest | null>(null);
   const [hold, setHold] = useState<Hold | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -70,10 +71,8 @@ export function SessionView({ cfg, data, session, setSession, inventory, setInve
   useWakeLock(!session.finishedAt);
 
   const current = day ? currentItem(items, session, day) : null;
-  useEffect(() => {
-    const id = editing ?? current?.id;
-    if (id) document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [current?.id, editing]);
+  // A new set to do or to correct: bring it into view.
+  useEffect(() => { window.scrollTo({ top: 0, behavior: 'smooth' }); }, [current?.id, editing, look]);
 
   if (!day) {
     return (
@@ -104,7 +103,7 @@ export function SessionView({ cfg, data, session, setSession, inventory, setInve
 
   const opFor = (item: Item, s: Session, entry: Entry | null) => (item.type === 'set'
     ? setOp(item, s, entry, { weight: plannedOf(item).weight, reps: item.row.reps })
-    : roundOp(item.round, s, entry, day.rounds.length));
+    : roundOp(item.round, s, entry, day.rounds.length, roundActual(day, s, entry ?? session.entries[item.id])));
 
   const record = (item: Item, entry: Entry | null, base = session) => {
     unlockAudio();
@@ -113,10 +112,14 @@ export function SessionView({ cfg, data, session, setSession, inventory, setInve
     // The cursor follows you: after a set done out of order, "next" continues from there;
     // after an undo, the undone set is next.
     const next = { ...base, entries, cursor: item.id };
+    if (base.paused?.includes(groupOf(item))) next.paused = base.paused.filter((g) => g !== groupOf(item));
+    const correcting = !!entryFor(item, base, day);
     setSession(next);
     setEditing(null);
+    setLook(null);
     setHold(null);
     enqueue(cfg, opFor(item, next, entry));
+    if (correcting) return next; // no rest, no double-tap check
     if (entry && entry.status !== 'skipped') {
       const secs = restFor(item);
       setRest(secs > 0 ? { endsAt: Date.now() + secs * 1000, total: secs } : null);
@@ -170,9 +173,14 @@ export function SessionView({ cfg, data, session, setSession, inventory, setInve
     setSession(next);
     enqueue(cfg, extraOp(x, next, exercise, true));
   };
-  const togglePause = (group: string) => {
-    const paused = session.paused ?? [];
-    setSession({ ...session, paused: paused.includes(group) ? paused.filter((g) => g !== group) : [...paused, group] });
+  const changeExercise = (index: number, name: string, values: { weight: number | null; reps: number | string | null; note?: string }) => {
+    const entry: Entry = {
+      status: 'done', at: new Date().toISOString(), name,
+      weight: values.weight ?? undefined, reps: typeof values.reps === 'number' ? values.reps : undefined, note: values.note,
+    };
+    const next = { ...session, entries: { ...session.entries, [`X:${index}`]: entry } };
+    setSession(next);
+    enqueue(cfg, assistOp(next, index, name, values));
   };
 
   const celebrate = (item: SetItem, entry: Entry) => {
@@ -217,26 +225,30 @@ export function SessionView({ cfg, data, session, setSession, inventory, setInve
     );
   }
 
-  const doneCount = items.filter((it) => entryFor(it, session, day)).length;
-  const pausedLeft = !current && items.some((it) => !entryFor(it, session, day));
+  const open = (it: Item) => !entryFor(it, session, day);
+  const picked = items.find((it) => it.id === editing) ?? null;
+  const focus = picked ?? (look ? items.find((it) => groupOf(it) === look && open(it)) ?? null : current ?? items.find(open) ?? null);
+  const group = look ?? (focus ? groupOf(focus) : null);
+  const allDone = !items.some(open);
   const loggedAnything = Object.keys(session.entries).length > 0;
-  const nextPreview = current?.type === 'set'
-    ? <NextSet item={current} planned={plannedOf(current)} {...loadingOf(current)} />
-    : current ? <span>Assistance round {current.round + 1}</span> : <span>{pausedLeft ? 'Only paused exercises left' : 'All done: finish when ready'}</span>;
+  const shownLift = lifts.find((l) => `L${l.li + 1}` === group);
+  const roundItems = items.filter((it): it is RoundItem => it.type === 'round');
+  const extras = (session.extras ?? []).filter((x) => x.group === group);
+  const pick = (id: string) => setEditing(id === editing ? null : id);
+  const grid = (l: (typeof lifts)[number]) => (
+    <SetGrid its={l.its} session={session} day={day} plannedOf={plannedOf} selected={editing} currentId={focus?.id ?? null} onPick={pick} />
+  );
 
   return (
     <main class="session">
       <header class="session-head">
-        <div>
-          <h1>W{session.week} · D{session.day}</h1>
-          <small>{order.map((li) => liftName(day.lifts[li])).join(' → ')}</small>
+        <div class="session-line">
+          <b>W{session.week} D{session.day}</b>
+          <LiveStats session={session} items={items} day={day} watchHr={watchHr} />
+          {session.practice ? <small class="practice-tag">PRACTICE, nothing is saved</small> : <SyncBadge sync={sync} />}
         </div>
-        <div class="progress-wrap">
-          <span>{doneCount}/{items.length}</span>
-          {session.practice ? <small class="practice-tag">PRACTICE · nothing is saved</small> : <SyncBadge sync={sync} />}
-        </div>
-        <div class="progress"><div style={{ width: `${(doneCount / items.length) * 100}%` }} /></div>
-        <LiveStats session={session} items={items} day={day} watchHr={watchHr} />
+        <ExerciseTabs items={items} session={session} day={day} order={order} active={group}
+          onPick={(g) => { setEditing(null); setLook(g === group && !look ? null : g); }} />
       </header>
 
       {isStale(session) && (
@@ -250,97 +262,87 @@ export function SessionView({ cfg, data, session, setSession, inventory, setInve
         </section>
       )}
 
-      <PlateStrip inventory={inventory} onChange={setInventory} />
+      {allDone && !picked && (
+        <section class="card now all-done">
+          <h2>All done 💪</h2>
+          <button class="btn done-btn" onClick={finish}>Finish workout</button>
+        </section>
+      )}
 
-      {lifts.map(({ li, lift, its }, pos) => {
-        const group = `L${li + 1}`;
-        const paused = session.paused?.includes(group) ?? false;
-        const extras = (session.extras ?? []).filter((x) => x.group === group);
-        const lastWeight = [...its].reverse().map((it) => entryFor(it, session, day)).find((e) => e?.weight)?.weight ?? its[its.length - 1]?.row.weight ?? 20;
-        return (
-        <section class={`card ${paused ? 'paused' : ''}`} key={lift.name}>
-          <div class="lift-bar">
-            <h2>{liftName(lift)} {lift.key && data.cycle.tm[lift.key] != null && <small class="muted">TM {kg(data.cycle.tm[lift.key]!)}</small>}</h2>
-            <span class="lift-buttons">
-              {pos === 0 && order.length > 1 && (
-                <button class="btn small ghost" onClick={() => setSession({ ...session, liftOrder: [...order].reverse() })}>
-                  ⇅ {liftName(day.lifts[order[1]])} first
-                </button>
-              )}
-              <button class="btn small ghost" onClick={() => togglePause(group)}>{paused ? '▶ Resume' : '⏸ Pause'}</button>
-            </span>
-          </div>
-          {paused && <small class="muted">Paused: the next set comes from the other exercises until you resume.</small>}
-          <LiftHeader lift={lift} list={lift.key ? liftHistory(data.history, lift.key) : []} data={data} hideTitle />
-          <LiftTime session={session} its={its} />
-          {its.map((it) => {
-            const entry = entryFor(it, session, day);
-            const open = it.id === editing || (!editing && it.id === current?.id);
-            return (
-              <SetItemView
-                key={it.id}
-                item={it}
-                entry={entry}
-                open={open}
-                isCurrent={it.id === current?.id}
-                planned={plannedOf(it)}
-                {...loadingOf(it)}
-                data={data}
-                week={session.week}
-                onRecord={(e) => record(it, e)}
-                onEdit={() => setEditing(open ? null : it.id)}
-                onDoNext={() => { setSession({ ...session, cursor: it.id, paused: (session.paused ?? []).filter((g) => g !== groupOf(it)) }); setEditing(null); }}
-              />
-            );
-          })}
+      {focus?.type === 'set' && (
+        <NowSet key={`${focus.id}|${plannedOf(focus).weight}`} item={focus} entry={entryFor(focus, session, day)} planned={plannedOf(focus)} {...loadingOf(focus)}
+          data={data} week={session.week} resting={!!rest}
+          onRecord={(e) => record(focus, e)} onCancel={picked ? () => setEditing(null) : null} />
+      )}
+      {focus?.type === 'round' && (swapping != null ? (
+        <section class="card">
+          {exercisesToday(day, session).filter((x) => x.index === swapping).map((x) => (
+            <AssistEditor key={x.index} name={x.name} weight={x.weight} reps={x.reps} onCancel={() => setSwapping(null)}
+              onSave={(v) => { changeExercise(x.index, v.name, v); setSwapping(null); }} />
+          ))}
+        </section>
+      ) : (
+        <NowRound key={focus.id} round={focus} total={roundItems.length} day={day} session={session} entry={entryFor(focus, session, day)}
+          carried={carriedDetail(focus.round, session)} lastTime={previousAssistance(data, session.week, session.day)}
+          onTimer={startHold} onRecord={(e) => record(focus, e)} onCancel={picked ? () => setEditing(null) : null} onExercise={setSwapping} />
+      ))}
+
+      {shownLift && (
+        <section class="card">
+          {grid(shownLift)}
           {extras.map((x) => (
-            <div class="item extra" key={x.id} onClick={() => { if (confirm(`Remove extra set ${kg(x.weight ?? 0)} × ${x.reps}?`)) removeExtra(x, lift.key ?? lift.name); }}>
+            <div class="item extra" key={x.id} onClick={() => { if (confirm(`Remove extra set ${kg(x.weight ?? 0)} × ${x.reps}?`)) removeExtra(x, shownLift.lift.key ?? shownLift.lift.name); }}>
               <span class="icon">✚</span>
               <span class="what"><b>{kg(x.weight ?? 0)}</b> × {x.reps} <small class="muted">{x.label}{x.note ? ` · ${x.note}` : ''}</small></span>
               <span class="side">extra</span>
             </div>
           ))}
-          <ExtraSetButton defaultWeight={lastWeight} onAdd={(w, r, note) => addExtra({ group, label: 'extra set', weight: w, reps: r, note }, lift.key ?? lift.name)} />
         </section>
-        );
-      })}
-
-      {day.assistance.length > 0 && (
-        <AssistanceView
-          day={day}
-          lastTime={previousAssistance(data, session.week, session.day)}
-          items={items.filter((it): it is RoundItem => it.type === 'round')}
-          session={session}
-          current={current}
-          onRound={(it, entry) => record(it, entry)}
-          onTimer={startHold}
-          rounds={rounds}
-          onRounds={(n) => setSession({ ...session, roundCount: n })}
-          paused={session.paused?.includes('A') ?? false}
-          onPause={() => togglePause('A')}
-          onExercise={(index, name, values) => {
-            const entry: Entry = {
-              status: 'done', at: new Date().toISOString(), name,
-              weight: values.weight ?? undefined, reps: typeof values.reps === 'number' ? values.reps : undefined, note: values.note,
-            };
-            const next = { ...session, entries: { ...session.entries, [`X:${index}`]: entry } };
-            setSession(next);
-            enqueue(cfg, assistOp(next, index, name, values));
-          }}
-        />
+      )}
+      {group === 'A' && roundItems.length > 0 && (
+        <section class="card">
+          <h3>What you did each round</h3>
+          <RoundTable rounds={roundItems} day={day} session={session} currentId={focus?.id ?? null} selected={editing} onPick={pick} />
+          <small class="muted">Tap a round number to correct it, or an exercise name above to change it for today.</small>
+        </section>
+      )}
+      {!group && (
+        <section class="card">
+          {lifts.map((l) => <div key={l.li}><h3>{liftName(l.lift)}</h3>{grid(l)}</div>)}
+          {roundItems.length > 0 && <><h3>Assistance</h3><RoundTable rounds={roundItems} day={day} session={session} currentId={null} selected={editing} onPick={pick} /></>}
+        </section>
       )}
 
-      <button class="btn finish" onClick={() => {
-        if (current && !confirm('Not everything is ticked. Finish anyway?')) return;
-        finish();
-      }}>
-        Finish workout
-      </button>
-      <button class="btn ghost wide" onClick={() => {
-        if (confirm(loggedAnything ? 'Leave this workout? What you logged stays in the sheet.' : 'Leave this workout?')) leave();
-      }}>
-        Leave without finishing
-      </button>
+      <details class="card more">
+        <summary>More: plates, extra set, records, leave</summary>
+        <PlateStrip inventory={inventory} onChange={setInventory} />
+        {order.length > 1 && (
+          <button class="btn wide" onClick={() => setSession({ ...session, liftOrder: [...order].reverse() })}>Do {liftName(day.lifts[order[1]])} before {liftName(day.lifts[order[0]])}</button>
+        )}
+        {roundItems.length > 0 && (
+          <div class="more-row">
+            <span>Assistance rounds today</span>
+            <Stepper value={rounds} step={1} min={Math.max(1, roundItems.filter((it) => !open(it)).length)} onChange={(n) => setSession({ ...session, roundCount: Math.min(10, n) })} />
+          </div>
+        )}
+        {shownLift && (
+          <>
+            <ExtraSetButton defaultWeight={[...shownLift.its].reverse().map((it) => entryFor(it, session, day)).find((e) => e?.weight)?.weight ?? shownLift.its[shownLift.its.length - 1]?.row.weight ?? 20}
+              onAdd={(w, r, note) => addExtra({ group: group!, label: 'extra set', weight: w, reps: r, note }, shownLift.lift.key ?? shownLift.lift.name)} />
+            <h3>{liftName(shownLift.lift)} records</h3>
+            <LiftHeader lift={shownLift.lift} list={shownLift.lift.key ? liftHistory(data.history, shownLift.lift.key) : []} data={data} hideTitle />
+            {shownLift.its.filter((it) => it.row.kind === 'amrap' && it.row.cap == null && it.liftRef.key).map((it) => (
+              <AmrapPanel key={it.id} set={{ ...it.row, weight: plannedOf(it).weight }} lift={it.liftRef} liftKey={it.liftRef.key!} list={liftHistory(data.history, it.liftRef.key!)} week={session.week} data={data} />
+            ))}
+          </>
+        )}
+        {!allDone && <button class="btn finish" onClick={() => { if (confirm('Not everything is ticked. Finish anyway?')) finish(); }}>Finish workout now</button>}
+        <button class="btn ghost wide" onClick={() => {
+          if (confirm(loggedAnything ? 'Leave this workout? What you logged stays in the sheet, and you can continue it later today.' : 'Leave this workout?')) leave();
+        }}>
+          Leave without finishing
+        </button>
+      </details>
 
       {toast && (
         <div class="toast" onClick={() => setToast(null)}>
@@ -355,7 +357,7 @@ export function SessionView({ cfg, data, session, setSession, inventory, setInve
         </div>
       )}
       {hold ? <HoldTimer key={hold.startsAt} hold={hold} onAgain={() => startHold(hold.name, hold.secs)} onClose={() => setHold(null)} />
-        : rest && <RestTimer rest={rest} onChange={setRest}>{nextPreview}</RestTimer>}
+        : rest && !allDone && <RestTimer rest={rest} onChange={setRest} />}
     </main>
   );
 }
@@ -373,283 +375,15 @@ function LiveStats({ session, items, day, watchHr }: { session: Session; items: 
   return (
     <div class="live">
       <span>⏱ <b>{clock(elapsed)}</b></span>
-      {hr != null && <span>⌚ ♥ <b>{hr}</b></span>}
-      <span>🏋 <b>{Math.round(tonnage(items, session)).toLocaleString()}</b> kg moved</span>
-      {remaining.length > 0 && <span>~{mins(left)} min left · done {eta.getHours()}:{String(eta.getMinutes()).padStart(2, '0')}</span>}
+      {hr != null && <span>♥ <b>{hr}</b></span>}
+      {remaining.length > 0 && <span>done ~{eta.getHours()}:{String(eta.getMinutes()).padStart(2, '0')}</span>}
     </div>
   );
 }
 
-/** How long this lift has taken so far. */
-function LiftTime({ session, its }: { session: Session; its: SetItem[] }) {
-  const times = its.map((it) => session.entries[it.id]).filter((e) => e && e.status !== 'open' && e.at).map((e) => e!.at).sort();
-  if (times.length < 2) return null;
-  const first = its.map((it) => session.entries[it.id]).find((e) => e?.at === times[0]);
-  const start = first ? previousCompletion(session, times[0]) : times[0];
-  const secs = (Date.parse(times[times.length - 1]) - Date.parse(start)) / 1000;
-  return <small class="muted lift-time">{mins(secs)} min on this lift so far</small>;
-}
-
-function PlateStepsView({ from, to }: { from: number[]; to: number[] }) {
-  const { remove, add } = plateSteps(from, to);
-  if (!remove.length && !add.length) return <span class="steps muted">{to.length ? 'plates stay' : 'empty bar'}</span>;
-  return (
-    <span class="steps">
-      {remove.map((p, i) => <span key={`r${i}`} class="step off">−{p}</span>)}
-      {add.map((p, i) => <span key={`a${i}`} class="step on">+{p}</span>)}
-      <small class="muted"> each side</small>
-    </span>
-  );
-}
-
-function NextSet({ item, planned, loading, prev }: { item: SetItem; planned: { weight: number; reps: string }; loading: Loading; prev: number[] }) {
-  const perSide = (loading.total - BAR) / 2;
-  return (
-    <span class="next-set">
-      <small class="muted">Next · {liftName(item.liftRef)}</small>
-      <span><b>{kg(planned.weight)}</b> × {planned.reps} · {perSide > 0 ? `${kg(perSide)}/side` : 'bar'}</span>
-      <PlateStepsView from={prev} to={loading.perSide} />
-    </span>
-  );
-}
-
-function SetItemView({ item, entry, open, isCurrent, planned, loading, prev, data, week, onRecord, onEdit, onDoNext }: {
-  item: SetItem; entry: Entry | null; open: boolean; isCurrent: boolean;
-  planned: { weight: number; reps: string }; loading: Loading; prev: number[];
-  data: Bootstrap; week: number; onRecord: (e: Entry | null) => void; onEdit: () => void; onDoNext: () => void;
-}) {
-  const { row } = item;
-  const perSide = (loading.total - BAR) / 2;
-  const label = setLabel(item);
-  const status = entry?.status;
-  const icon = status === 'done' ? '✓' : status === 'changed' ? '✎' : status === 'skipped' ? '⤼' : isCurrent ? '▶' : '';
-  const shownWeight = entry?.weight ?? planned.weight;
-  const shownReps = entry?.reps ?? planned.reps;
-
-  if (!open) {
-    return (
-      <div id={item.id} class={`item ${status ?? 'todo'}`} onClick={onEdit}>
-        <span class="icon">{icon}</span>
-        <span class="what"><b>{kg(shownWeight)}</b> × {shownReps} <small class="muted">{label}</small></span>
-        <span class="side">{status === 'skipped' ? 'skipped' : perSide > 0 ? `${kg(perSide)}/side` : 'bar'}</span>
-      </div>
-    );
-  }
-  return (
-    <div id={item.id} class={`item-card ${isCurrent ? 'current' : ''}`}>
-      <div class="set-head">
-        <div>
-          <span class="weight">{kg(planned.weight)}</span>
-          <span class="reps"> × {planned.reps}</span>
-          <span class="muted pct">{label}{row.cap != null && ` · stop at ${row.cap}`}</span>
-        </div>
-        <div class="per-side">{perSide > 0 ? <><b>{kg(perSide)}</b><small> /side</small></> : <small>bar</small>}</div>
-      </div>
-      <div class="load-row">
-        <Plates loading={loading} />
-        <PlateStepsView from={prev} to={loading.perSide} />
-      </div>
-      {!isCurrent && !entry && (
-        <button class="btn wide do-next" onClick={onDoNext}>▶ Do this next <small>(the app continues from here)</small></button>
-      )}
-      <SetActions item={item} entry={entry} planned={planned} data={data} week={week} onRecord={onRecord} />
-      {row.kind === 'amrap' && row.cap == null && item.liftRef.key && (
-        <details class="amrap-details">
-          <summary>Rep table & history</summary>
-          <AmrapPanel set={{ ...row, weight: planned.weight }} lift={item.liftRef} liftKey={item.liftRef.key} list={liftHistory(data.history, item.liftRef.key)} week={week} data={data} />
-        </details>
-      )}
-    </div>
-  );
-}
-
-function SetActions({ item, entry, planned, data, week, onRecord }: {
-  item: SetItem; entry: Entry | null; planned: { weight: number; reps: string };
-  data: Bootstrap; week: number; onRecord: (e: Entry | null) => void;
-}) {
-  const amrap = item.row.kind === 'amrap' && item.row.cap == null;
-  const target = plannedReps(item.row);
-  const key = item.liftRef.key;
-  // Start the AMRAP counter at what you did last cycle in this week, so it's a few taps either way.
-  const lastCycle = amrap && key ? sameWeekIn(data.previous, week, key) : null;
-  const [reps, setReps] = useState(entry?.reps ?? (amrap ? Math.max(target, lastCycle?.reps ?? target) : target));
-  const [weight, setWeight] = useState(entry?.weight ?? planned.weight);
-  const [note, setNote] = useState(entry?.note ?? '');
-  const [changing, setChanging] = useState(entry?.status === 'changed' || entry?.status === 'skipped');
-  const now = () => new Date().toISOString();
-
-  const list = amrap && key ? liftHistory(data.history, key) : [];
-  const best = bestE1rm(list);
-  const pr = repPrAt(list, weight);
-  const est = e1rm(weight, reps);
-  const lastTime = list[list.length - 1];
-  const match = (target: number) => repsToBeat(target - 1e-6, weight);
-  // Rep ladder: what each target takes at today's weight, ticked as the counter passes it.
-  const ladder = amrap ? [
-    lastTime && { label: `match last time (${kg(lastTime.weight)}×${lastTime.reps}, ${shortDate(lastTime.date)})`, reps: match(lastTime.e1rm) },
-    lastCycle && { label: `match last cycle wk${week} (${kg(lastCycle.weight)}×${lastCycle.reps})`, reps: match(e1rm(lastCycle.weight, lastCycle.reps)) },
-    pr && { label: `rep PR at ${kg(weight)} (was ${pr.reps})`, reps: pr.reps + 1 },
-    best && { label: `e1RM PR (${kg1(best.e1rm)})`, reps: repsToBeat(best.e1rm, weight), gold: true },
-  ].filter((x): x is { label: string; reps: number; gold?: boolean } => !!x).sort((a, b) => a.reps - b.reps) : [];
-
-  const save = () => {
-    // A top set of 0 reps means it failed: log it as skipped so it doesn't skew e1RM.
-    if (item.row.kind === 'amrap' && reps === 0) { onRecord({ status: 'skipped', note: note || 'failed (0 reps)', at: now() }); return; }
-    const weightChanged = Math.abs(weight - planned.weight) > 1e-9;
-    const repsChanged = !amrap && reps !== target;
-    onRecord({ status: weightChanged || repsChanged ? 'changed' : 'done', weight, reps, note: note || undefined, at: now() });
-  };
-
-  return (
-    <div class="actions">
-      {amrap && (
-        <div class="amrap-input">
-          <Stepper value={reps} step={1} min={0} onChange={(v) => { tap(); setReps(v); }} big />
-          <div class="amrap-live">
-            <span>e1RM <b>{kg1(est)}</b></span>
-            {best && est > best.e1rm && <span class="badge gold">★ e1RM PR</span>}
-            {pr && reps > pr.reps && <span class="badge">rep PR</span>}
-          </div>
-        </div>
-      )}
-      {ladder.length > 0 && (
-        <ul class="ladder">
-          {ladder.map((t) => (
-            <li key={t.label} class={reps >= t.reps ? (t.gold ? 'hit gold' : 'hit') : ''} onClick={() => setReps(t.reps)}>
-              <b>{t.reps}</b> <span>{t.label}</span> <span class="tick">{reps >= t.reps ? '✓' : ''}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {changing && (
-        <div class="change-form">
-          <label>Weight <Stepper value={weight} step={2.5} min={0} onChange={setWeight} /></label>
-          {!amrap && <label>Reps <Stepper value={reps} step={1} min={0} onChange={setReps} /></label>}
-          <input type="text" placeholder="note (optional): why, how it felt…" value={note} onInput={(e) => setNote(e.currentTarget.value)} />
-        </div>
-      )}
-      <div class="btn-row">
-        <button class="btn primary" onClick={save}>{changing ? 'Save' : amrap ? (reps === 0 ? 'Skip (0 reps)' : `Done · ${reps} reps`) : 'Done ✓'}</button>
-        {!changing && <button class="btn" onClick={() => setChanging(true)}>Change</button>}
-        <button class="btn" onClick={() => onRecord({ status: 'skipped', note: note || undefined, at: now() })}>Skip</button>
-        {entry && <button class="btn ghost" onClick={() => onRecord(null)}>Undo</button>}
-      </div>
-    </div>
-  );
-}
-
-/** Assistance values from the same day last week (or week 3 of the previous cycle). */
 function previousAssistance(data: Bootstrap, week: number, day: number): Assistance[] {
   const src = week > 1 ? findDay(data.cycle, week - 1, day) : data.previous ? findDay(data.previous, 3, day) : null;
   return src?.assistance ?? [];
-}
-
-function AssistanceView({ day, lastTime, items, session, current, onRound, onTimer, onExercise, rounds, onRounds, paused, onPause }: {
-  day: Day; lastTime: Assistance[]; items: RoundItem[]; session: Session; current: Item | null;
-  onRound: (it: RoundItem, entry: Entry | null) => void;
-  onTimer: (name: string, secs: number) => void;
-  onExercise: (index: number, name: string, values: { weight: number | null; reps: number | string | null; note?: string }) => void;
-  rounds: number; onRounds: (n: number) => void; paused: boolean; onPause: () => void;
-}) {
-  const [editing, setEditing] = useState<number | null>(null);
-  const [openRound, setOpenRound] = useState<RoundItem | null>(null);
-  const exercises = day.assistance.map((a) => {
-    const logged = session.entries[`X:${a.index}`];
-    return { a, name: logged?.name ?? a.name, weight: logged?.weight ?? (typeof a.weight === 'number' ? a.weight : null), reps: logged?.reps ?? a.reps };
-  });
-  const doneRounds = items.filter((it) => entryFor(it, session, day)).length;
-  const roundTarget = current?.type === 'round' ? current : null;
-
-  return (
-    <section class={`card ${paused ? 'paused' : ''}`}>
-      <div class="lift-bar">
-        <h2>Assistance {day.assistanceNote && <small class="muted">{day.assistanceNote}</small>}</h2>
-        <button class="btn small ghost" onClick={onPause}>{paused ? '▶ Resume' : '⏸ Pause'}</button>
-      </div>
-      {exercises.map(({ a, name, weight, reps }) => {
-        const logged = session.entries[`X:${a.index}`];
-        const prev = lastTime.find((p) => p.index === a.index && p.name.toLowerCase() === name.toLowerCase());
-        const secs = holdSecs(reps);
-        // Rounds that weren't as planned, e.g. "R2: 0".
-        const off = items.flatMap((it) => {
-          const e = session.entries[it.id];
-          const n = e ? (e.status === 'open' ? null : e.detail?.find((d) => d.index === a.index)?.reps) : a.roundReps?.[it.round];
-          return n == null ? [] : [`R${it.round + 1}: ${n}`];
-        });
-        return editing === a.index ? (
-          <AssistEditor key={a.index} name={name} weight={weight} reps={reps}
-            onSave={(v) => { onExercise(a.index, v.name, v); setEditing(null); }} onCancel={() => setEditing(null)} />
-        ) : (
-          <div class="item todo" key={a.index} onClick={() => setEditing(a.index)}>
-            <span class="icon">{logged ? '✎' : ''}</span>
-            <span class="what">
-              {name}
-              {prev && (prev.weight || prev.reps) && <small class="muted"> · last {prev.weight ? `${prev.weight} kg × ` : ''}{prev.reps}</small>}
-              {off.length > 0 && <small class="round-off">{off.join(' · ')}</small>}
-            </span>
-            <span class="side">{weight ? `${kg(weight)} kg · ` : ''}{a.sets}×{reps ?? '?'}</span>
-            {secs && <button class="btn small timer" onClick={(e) => { e.stopPropagation(); onTimer(name, secs); }}>▶ {secs} s</button>}
-          </div>
-        );
-      })}
-      <div class="rounds">
-        {items.map((it) => {
-          const e = entryFor(it, session, day);
-          return (
-            <button id={it.id} key={it.id} class={`round ${e ? 'done' : ''} ${roundTarget?.id === it.id ? 'current' : ''} ${openRound?.id === it.id ? 'open' : ''}`}
-              onClick={() => {
-                if (e) { if (confirm(`Undo round ${it.round + 1}?`)) onRound(it, null); }
-                else setOpenRound(openRound?.id === it.id ? null : it);
-              }}>
-              {e ? '✓' : `R${it.round + 1}`}
-            </button>
-          );
-        })}
-        <button class="round adjust" disabled={rounds <= Math.max(1, doneRounds)} onClick={() => onRounds(rounds - 1)}>−</button>
-        <button class="round adjust" disabled={rounds >= 10} onClick={() => onRounds(rounds + 1)}>+</button>
-      </div>
-      {(openRound ?? roundTarget) && !paused && (
-        <RoundEditor key={(openRound ?? roundTarget)!.id} round={(openRound ?? roundTarget)!} exercises={exercises}
-          carried={carriedDetail((openRound ?? roundTarget)!.round, session)}
-          onDone={(detail) => { onRound((openRound ?? roundTarget)!, { status: 'done', at: new Date().toISOString(), detail }); setOpenRound(null); }} />
-      )}
-      <small class="muted">Tap an exercise to change its weight/reps for the day or swap it. Rounds past {day.rounds.length} go to the session log only.</small>
-    </section>
-  );
-}
-
-/** Log a round: one tap if it went as planned, or adjust reps per exercise first. */
-function RoundEditor({ round, exercises, carried, onDone }: {
-  round: RoundItem;
-  carried: NonNullable<Entry['detail']>;
-  exercises: { a: Assistance; name: string; reps: number | string | null }[];
-  onDone: (detail: Entry['detail']) => void;
-}) {
-  const numeric = (r: number | string | null) => (typeof r === 'number' ? r : parseInt(String(r ?? ''), 10));
-  const [reps, setReps] = useState(exercises.map((x) => numeric(carried.find((d) => d.index === x.a.index)?.reps ?? x.reps)));
-  const [adjusting, setAdjusting] = useState(false);
-  const detail = exercises
-    .map((x, i) => ({ index: x.a.index, planned: numeric(x.reps), reps: reps[i] }))
-    .filter((d) => !Number.isNaN(d.reps) && d.reps !== d.planned)
-    .map(({ index, reps: r }) => ({ index, reps: r }));
-  return (
-    <div class="item-card current round-editor">
-      {adjusting && exercises.map((x, i) => (
-        <label class="round-row" key={x.a.index}>
-          <span>{x.name}</span>
-          {Number.isNaN(reps[i]) ? <small class="muted">{x.reps}</small>
-            : <Stepper value={reps[i]} step={1} min={0} onChange={(v) => setReps(reps.map((r, j) => (j === i ? v : r)))} />}
-        </label>
-      ))}
-      <div class="btn-row">
-        <button class="btn primary" onClick={() => onDone(detail.length ? detail : undefined)}>
-          ✓ Round {round.round + 1}{adjusting ? (detail.length ? ' with these reps' : ' as planned') : ' done'}
-        </button>
-        {!adjusting && <button class="btn" onClick={() => setAdjusting(true)}>Reps…</button>}
-      </div>
-      {!adjusting && detail.length > 0 && <small class="round-off">without {detail.map((d) => exercises.find((x) => x.a.index === d.index)!.name).join(', ')}, like the round before</small>}
-    </div>
-  );
 }
 
 function ExtraSetButton({ defaultWeight, onAdd }: { defaultWeight: number; onAdd: (weight: number, reps: number, note: string) => void }) {
@@ -728,7 +462,7 @@ function HoldTimer({ hold, onAgain, onClose }: { hold: Hold; onAgain: () => void
   );
 }
 
-function RestTimer({ rest, onChange, children }: { rest: Rest; onChange: (r: Rest | null) => void; children: ComponentChildren }) {
+function RestTimer({ rest, onChange }: { rest: Rest; onChange: (r: Rest | null) => void }) {
   const now = useNow(250);
   const buzzed = useRef(false);
   useEffect(() => { buzzed.current = false; }, [rest.endsAt]);
@@ -741,11 +475,10 @@ function RestTimer({ rest, onChange, children }: { rest: Rest; onChange: (r: Res
     <div class={`rest ${left <= 0 ? 'over' : ''}`}>
       <div class="rest-bar" style={{ width: `${Math.max(0, Math.min(1, left / rest.total)) * 100}%` }} />
       <div class="rest-main">
-        <span class="rest-time">{left > 0 ? clock(left) : `Go! +${clock(-left)}`}</span>
+        <span class="rest-time">{left > 0 ? <><small>Rest</small> {clock(left)}</> : `Go! +${clock(-left)}`}</span>
         <button class="btn" onClick={() => onChange({ ...rest, endsAt: rest.endsAt + 30000, total: rest.total + 30 })}>+30s</button>
         <button class="btn ghost" onClick={() => onChange(null)}>✕</button>
       </div>
-      <div class="rest-next">{children}</div>
     </div>
   );
 }

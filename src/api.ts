@@ -132,6 +132,20 @@ export async function fetchArchive(cfg: Config): Promise<Archive> {
 }
 
 /** First day in the cycle whose AMRAPs are not all filled in. */
+/** A workout logged today whose assistance rounds aren't all done: something to go on with, not to skip past. */
+export function unfinishedToday(data: Bootstrap, today: string): { week: number; day: Day } | null {
+  const rows = data.history.log.filter((r) => String(r['session date'] ?? '').slice(0, 10) === today && r.cycle === data.cycle.name);
+  for (const w of data.cycle.weeks) {
+    for (const d of w.days) {
+      const mine = rows.filter((r) => Number(r.week) === w.week && Number(r.day) === d.day);
+      if (!mine.some((r) => /^lift/.test(String(r.slot))) || mine.some((r) => r.kind === 'workout summary')) continue;
+      const setsLeft = d.lifts.some((l) => l.sets.some((s) => (s.kind === 'amrap' ? s.actual == null : Array.isArray(s.done) ? s.done.includes(false) : !s.done)));
+      if (setsLeft || d.rounds.includes(false)) return { week: w.week, day: d };
+    }
+  }
+  return null;
+}
+
 export function nextDay(cycle: Cycle): { week: number; day: Day } | null {
   for (const w of cycle.weeks) {
     for (const d of w.days) {

@@ -9,7 +9,7 @@
 import {
   DEFAULT_INVENTORY, bestE1rm, buildItems, currentItem, defaultLiftOrder, e1rm, effectiveStart, entryFor,
   extraOp, findDay, groupOf, localDate, newSession, nextDay, planLoadings, plannedReps, plannedWeight,
-  finishTime, isStale, previousCompletion, reconcile, repPrAt, repsToBeat, REST_SECS, restFor, rmOp, roundOp, sessionKey, setOp, summaryOp,
+  finishTime, isStale, previousCompletion, reconcile, repPrAt, repsToBeat, REST_SECS, restFor, rmOp, roundActual, roundOp, sessionKey, setOp, summaryOp,
   timing, timingWarning, tonnage, touch, uuid, canon,
 } from './shared.js';
 import { clock, kg, kg1, liftName } from './format.js';
@@ -215,10 +215,11 @@ export class Store {
     this.setSession(s, { stamp: false });
   }
 
-  opFor(item, s, entry) {
+  /** `before`: what an undo takes back. */
+  opFor(item, s, entry, before = null) {
     return item.type === 'set'
       ? setOp(item, s, entry, { weight: this.planned(item).weight, reps: item.row.reps })
-      : roundOp(item.round, s, entry, this.day().rounds.length);
+      : roundOp(item.round, s, entry, this.day().rounds.length, roundActual(this.day(), s, entry || before));
   }
 
   /**
@@ -236,7 +237,7 @@ export class Store {
     const entries = { ...s.entries, [item.id]: entry || { status: 'open', at } };
     const next = { ...s, entries, cursor: item.id };
     this.setSession(next);
-    this.enqueue(this.opFor(item, this.session, entry));
+    this.enqueue(this.opFor(item, this.session, entry, s.entries[item.id]));
     this.lastAction = entry ? { item } : null;
     if (!entry) { this.endRest(); return null; }
     if (entry.status === 'skipped') return null;

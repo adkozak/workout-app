@@ -103,13 +103,13 @@ export function SetView({ set, loading, children }: { set: SetRow; loading: Load
   );
 }
 
-export function Plates({ loading }: { loading: Loading }) {
+export function Plates({ loading, bare }: { loading: Loading; bare?: boolean }) {
   if (loading.perSide.length === 0) return null;
   return (
     <div class="plates">
       {loading.perSide.map((p, i) => <span key={i} class={`plate p${String(p).replace('.', '_')}`}>{p}</span>)}
       <span class="muted change">
-        {loading.changes === 0 ? 'no change' : `${loading.changes} change${loading.changes > 1 ? 's' : ''}`}
+        {!bare && (loading.changes === 0 ? 'no change' : `${loading.changes} change${loading.changes > 1 ? 's' : ''}`)}
         {!loading.exact && ` · only ≈${kg(loading.total)} kg possible`}
       </span>
     </div>

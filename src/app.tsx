@@ -11,14 +11,14 @@ import {
   assistPlanOp, defaultLiftOrder, findDay, loadSession, localDate, newSession, saveSession, uuid, type Session,
 } from './session.ts';
 import {
-  cachedArchive, cachedBootstrap, fetchArchive, fetchBootstrap, getConfig, nextDay, saveCachedBootstrap, saveSetup,
+  cachedArchive, cachedBootstrap, fetchArchive, fetchBootstrap, getConfig, nextDay, unfinishedToday, saveCachedBootstrap, saveSetup,
   type Archive, type Assistance, type Bootstrap, type Cycle, type Day, type Lift,
 } from './api.ts';
 import { assistanceLog, buildSessions, lastTrained, type AssistDone, type PastSession } from './history.ts';
 import { DEFAULT_INVENTORY, planLoadings, type Inventory } from './plates.ts';
 import { daysBetween, liftHistory } from './stats.ts';
 import {
-  AmrapPanel, BAR, INVENTORY_KEY, LIFT_LABEL, LiftHeader, PlateStrip, SetView, shortDate,
+  AmrapPanel, BAR, INVENTORY_KEY, kg, LIFT_LABEL, LiftHeader, PlateStrip, SetView, shortDate,
 } from './ui.tsx';
 
 const TABS = [
@@ -152,6 +152,8 @@ export function App() {
   }, []);
   // A workout from another cycle (e.g. started on the watch): load that cycle.
   const openCycle = session?.cycle;
+  // Starting, finishing or leaving a workout swaps the whole screen: begin at its top.
+  useEffect(() => window.scrollTo(0, 0), [!!session]);
   useEffect(() => { if (openCycle && data && openCycle !== data.cycle.name) refresh(); }, [openCycle]);
   useEffect(() => (cfg ? startSync(cfg) : undefined), []);
 
@@ -211,8 +213,10 @@ export function App() {
     );
   }
 
-  const auto = nextDay(data.cycle);
+  const goOn = unfinishedToday(data, today);
+  const auto = goOn ?? nextDay(data.cycle);
   const chosen = pick ?? (auto ? { week: auto.week, day: auto.day.day } : null);
+  const going = !!goOn && chosen?.week === goOn.week && chosen.day === goOn.day.day;
   const chosenDay = chosen ? findDay(data.cycle, chosen.week, chosen.day) : null;
   const trained = lastTrained(sessions);
   return (
@@ -237,21 +241,36 @@ export function App() {
       {chosen && chosenDay && data.cycle.writable && (
         <>
           <button class="btn primary start" onClick={() => setSession(newSession(data.cycle, chosen.week, chosen.day))}>
-            ▶ Start workout
+            {going ? "▶ Continue today's workout" : '▶ Start workout'}
           </button>
-          <button class="btn ghost practice-start" onClick={() => setSession(newSession(data.cycle, chosen.week, chosen.day, true))}>
-            Practice run: try the workout screen, nothing is saved
-          </button>
+          {going && <p class="small-note">What you logged today is still there. Assistance: {chosenDay.rounds.filter(Boolean).length} of {chosenDay.rounds.length} rounds done.</p>}
         </>
       )}
       {!data.cycle.writable && <p class="down">This cycle's layout isn't recognised, so logging is off: {data.cycle.layoutProblems[0]}</p>}
-      <PlateStrip inventory={inventory} onChange={setInventory} />
-      {trained && <p class="muted small-note">Last workout {shortDate(trained)} · {daysBetween(trained, today)} days ago</p>}
-      {chosen && chosenDay && chosenDay.assistance.length > 0 && data.cycle.writable && (
-        <AssistPlan day={chosenDay} asPlanned={data.cycle.fixed} archive={archive} assist={assist} trained={trained} today={today}
-          onSave={(a, v) => planAssistance(chosen.week, chosen.day, a, v)} />
-      )}
-      {chosen && chosenDay ? <DayView day={chosenDay} week={chosen.week} data={data} inventory={inventory} /> : (
+      {trained && !going && <p class="muted small-note">Last workout {shortDate(trained)}{trained === today ? ', today' : `, ${daysBetween(trained, today)} days ago`}</p>}
+      {chosen && chosenDay ? (
+        <>
+          <DayPlan day={chosenDay} />
+          {chosenDay.assistance.length > 0 && data.cycle.writable && (
+            // Reps still to be chosen (normal cycles): open. A block with everything planned: out of the way.
+            <details class="card fold" key={`${chosen.week}-${chosen.day}`} open={!data.cycle.fixed && chosenDay.assistance.some((a) => a.reps == null)}>
+              <summary>Assistance: last times, change the plan</summary>
+              <AssistPlan day={chosenDay} asPlanned={data.cycle.fixed} archive={archive} assist={assist} trained={trained} today={today}
+                onSave={(a, v) => planAssistance(chosen.week, chosen.day, a, v)} />
+            </details>
+          )}
+          <details class="card fold">
+            <summary>Every set, plates and records</summary>
+            <PlateStrip inventory={inventory} onChange={setInventory} />
+            <DayView day={chosenDay} week={chosen.week} data={data} inventory={inventory} />
+          </details>
+          {data.cycle.writable && (
+            <button class="btn ghost practice-start" onClick={() => setSession(newSession(data.cycle, chosen.week, chosen.day, true))}>
+              Practice run: try the workout screen, nothing is saved
+            </button>
+          )}
+        </>
+      ) : (
         <section class="card">
           <p>Every workout in {data.cycle.name} is logged.</p>
           <button class="btn primary wide" onClick={() => go('cycle')}>Set up the next cycle</button>
@@ -278,6 +297,36 @@ function SetupForm() {
       <button class="chip" type="submit">Save</button>
       {bad && <p class="down">That doesn't look like a setup link.</p>}
     </form>
+  );
+}
+
+/** The workout in a few lines: what each lift works up to, the back-off, and the assistance. */
+function DayPlan({ day }: { day: Day }) {
+  const side = (w: number) => (w > BAR ? `${kg((w - BAR) / 2)} each side` : 'empty bar');
+  return (
+    <section class="card day-plan">
+      {defaultLiftOrder(day).map((li) => {
+        const l = day.lifts[li];
+        const top = l.sets.find((s) => s.kind === 'amrap'), back = l.sets.find((s) => s.kind === 'supplemental');
+        const before = l.sets.filter((s) => s.kind === 'warmup' || s.kind === 'main');
+        return (
+          <div class="plan-lift" key={li}>
+            <h2>{l.key ? LIFT_LABEL[l.key] : l.name}</h2>
+            <div class="plan-line"><span>Work up</span><span>{before.map((s) => kg(s.weight)).join(' · ')} kg</span></div>
+            {top && <div class="plan-line top"><span>Top set <small>{side(top.weight)}</small></span><b>{top.actual != null ? `${kg(top.weight)} kg × ${top.actual} ✓` : `${kg(top.weight)} kg × ${top.reps}`}</b></div>}
+            {back && <div class="plan-line"><span>Back-off <small>{side(back.weight)}</small></span><b>{kg(back.weight)} kg, {back.sets} × {back.reps}</b></div>}
+          </div>
+        );
+      })}
+      {day.assistance.length > 0 && (
+        <div class="plan-lift">
+          <h2>Assistance <small>{day.rounds.length} rounds</small></h2>
+          {day.assistance.map((a) => (
+            <div class="plan-line" key={a.index}><span>{a.name}</span><b>{a.weight ? `${a.weight} kg × ` : '× '}{a.reps ?? '?'}</b></div>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 

@@ -241,6 +241,11 @@ function loggedRoundReps(log: LogRow[]): Map<number, (number | null)[]> {
   return out;
 }
 
+/** The rounds' reps if any wasn't the plan, else null: the app writes them for every round. */
+export function offPlan(roundReps: (number | string | null)[] | null | undefined, plan: number | string | null): (number | string | null)[] | null {
+  return roundReps?.some((x) => x != null && String(x) !== String(plan)) ? roundReps : null;
+}
+
 /** Every time each assistance exercise was done, oldest first, keyed by normalised name. */
 export function assistanceLog(sessions: PastSession[]): Map<string, AssistDone[]> {
   const out = new Map<string, AssistDone[]>();
@@ -255,7 +260,7 @@ export function assistanceLog(sessions: PastSession[]): Map<string, AssistDone[]
         weight: typeof a.weight === 'number' ? a.weight : null,
         sets: a.sets || 5, reps: a.reps,
         roundsDone: s.detail.rounds.filter(Boolean).length, roundsPlanned: s.detail.rounds.length,
-        roundReps: a.roundReps ?? (fromLog?.some((x) => x != null) ? fromLog : null),
+        roundReps: offPlan(a.roundReps, a.reps) ?? (fromLog?.some((x) => x != null) ? fromLog : null),
         note: a.note ?? null, dayNote: s.detail.assistanceNote,
       };
       const k = normName(a.name);

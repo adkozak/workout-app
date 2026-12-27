@@ -270,17 +270,21 @@ test('a return block whose back-off follows the top set: the apps get the rule, 
   assert.equal(half.weeks[0].days[0].lifts[0].sets[5].pct, null);
 });
 
-test('a round with other reps writes them next to the exercise; undo clears them but not what was typed by hand', () => {
+test('a round writes what each exercise got next to it; undo takes it back, but not what was typed by hand', () => {
   const b = fresh();
   const sheet = b.ss.getSheetByName('cycle9');
   const round = (id, extra) => b.doPost({ token: T, ops: [{ id, type: 'assist_round', cycle: 'cycle9', week: 2, day: 1, index: 1, done: true, status: 'done', ...extra }] }).data.results[0].status;
   const cells = () => [49, 50, 51, 52, 53].map((r) => sheet.getRange(r, 8).getValue()); // week 2 round row 49, round 2 column
+  [[50, 5], [51, 10], [52, 12], [53, '30s']].forEach(([r, x]) => { sheet.getRange(r, 2).setValue(`exercise ${r}`); sheet.getRange(r, 6).setValue(x); });
+  // An older client: only what wasn't the plan, in the note.
   sheet.getRange(52, 8).setValue(6); // typed by hand
   assert.equal(round('r1', { note: '#1: 0, #2: 7' }), 'applied');
-  assert.deepEqual(cells(), [true, 0, 7, 6, '']);
+  assert.deepEqual(cells(), [true, 0, 7, 6, '30s']);
   assert.deepEqual(b.doGet({ token: T, action: 'bootstrap' }).data.cycle.weeks[1].days[0].assistance[0].roundReps, [null, 0, null, null, null]);
-  assert.equal(round('r2', { note: '#1: 2' }), 'applied');
-  assert.deepEqual(cells(), [true, 2, '', 6, '']);
-  assert.equal(round('r3', { done: false, status: 'undo', note: '' }), 'applied');
-  assert.deepEqual(cells(), [false, '', '', 6, '']);
+  // The app sends all of them, also to correct a round or take it back.
+  assert.equal(round('r2', { reps: [2, 10, 12, '30s'], note: '#1: 2' }), 'applied');
+  assert.deepEqual(cells(), [true, 2, 10, 12, '30s']);
+  sheet.getRange(51, 8).setValue(9); // changed by hand afterwards
+  assert.equal(round('r3', { done: false, status: 'undo', note: '', reps: [2, 10, 12, '30s'] }), 'applied');
+  assert.deepEqual(cells(), [false, '', 9, '', '']);
 });

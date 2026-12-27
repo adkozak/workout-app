@@ -298,14 +298,29 @@ export function carriedDetail(round: number, session: Session): NonNullable<Entr
   return before && before.status !== 'open' ? (before.detail ?? []).filter((d) => d.reps === 0) : [];
 }
 
-/** Sheet has 5 round checkboxes; rounds beyond that go to the session log only. */
-export function roundOp(round: number, session: Session, entry: Entry | null, sheetRounds: number): Op {
+/** Today's assistance with the day's changes (swapped exercise, other weight or reps) applied. */
+export function exercisesToday(day: Day, session: Session): { index: number; name: string; weight: number | null; reps: number | string | null }[] {
+  return day.assistance.map((a) => {
+    const x = session.entries[`X:${a.index}`];
+    return { index: a.index, name: x?.name ?? a.name, weight: x?.weight ?? (typeof a.weight === 'number' ? a.weight : null), reps: x?.reps ?? a.reps };
+  });
+}
+
+/** What each exercise got in a round, by its row in the sheet: the plan, or what was logged instead. */
+export function roundActual(day: Day, session: Session, entry: Entry | null | undefined): (number | string | null)[] {
+  const out: (number | string | null)[] = [null, null, null, null];
+  for (const x of exercisesToday(day, session)) out[x.index] = entry?.detail?.find((d) => d.index === x.index)?.reps ?? x.reps;
+  return out;
+}
+
+/** Sheet has 5 round checkboxes; rounds beyond that go to the session log only. `reps`: see roundActual. */
+export function roundOp(round: number, session: Session, entry: Entry | null, sheetRounds: number, reps?: (number | string | null)[]): Op {
   const note = entry?.detail?.map((d) => `#${d.index + 1}: ${d.reps}`).join(', ') ?? '';
   return {
     id: opId(), type: round < sheetRounds ? 'assist_round' : 'extra',
     kind: round < sheetRounds ? undefined : 'assistance round',
     cycle: session.cycle, week: session.week, day: session.day,
-    index: round, done: !!entry, status: entry ? 'done' : 'undo', note, sessionDate: session.date, hr: entry?.hr,
+    index: round, done: !!entry, status: entry ? 'done' : 'undo', note, reps, sessionDate: session.date, hr: entry?.hr,
     ...(entry?.at ? timing(session, entry.at, `A:${round}`) : {}),
   };
 }

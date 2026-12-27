@@ -601,26 +601,29 @@ function applyAssist_(ss, op) {
   setAppNote_(sheet.getRange(r, c), op.status === 'undo' ? '' : deviationNote_(op));
 }
 
-// op: {cycle, week, day, index: 0..4, done: bool, note}
-// Reps that weren't the plan ("#1: 0, #3: 8" in the note, by exercise) go into the
-// exercise's cell for that round. Only cells the app filled are ever cleared again.
+// op: {cycle, week, day, index: 0..4, done: bool, reps?: [per exercise], note}
+// Ticks the round and writes what each exercise got into its cell for that round:
+// `reps` from the app; an older client only sends what wasn't the plan ("#1: 0" in the
+// note), so the rest is the planned reps, unless something was typed there by hand.
+// Unticking clears only the values this round had put there.
 function applyRound_(ss, op) {
   var sheet = writableSheet_(ss, op.cycle);
   checkRange_(op.week, 1, 3, 'week'); checkRange_(op.day, 1, 4, 'day'); checkRange_(op.index, 0, 4, 'index');
-  var hr = WEEK_ROWS[op.week - 1] + 19, c = DAY_COLS[op.day - 1] + 5 + op.index;
-  sheet.getRange(hr, c).setValue(!!op.done);
-  var reps = {};
-  if (op.done) String(op.note || '').replace(/#([1-4]):\s*(\d+)/g, function (_, ex, n) { reps[ex] = Number(n); });
-  for (var ex = 1; ex <= 4; ex++) {
-    var range = sheet.getRange(hr + ex, c);
-    if (reps[ex] !== undefined) {
-      range.setValue(reps[ex]);
-      setAppNote_(range, 'reps in this round');
-    } else if (range.getNote().indexOf(NOTE_PREFIX) === 0) {
-      range.clearContent();
-      setAppNote_(range, '');
-    }
-  }
+  var hr = WEEK_ROWS[op.week - 1] + 19, c = DAY_COLS[op.day - 1];
+  sheet.getRange(hr, c + 5 + op.index).setValue(!!op.done);
+  var changed = {};
+  String(op.note || '').replace(/#([1-4]):\s*(\d+)/g, function (_, ex, n) { changed[ex] = Number(n); });
+  var rows = sheet.getRange(hr + 1, c, 4, 10).getValues(); // name .. reps (5th), rounds 1-5 (6th-10th)
+  rows.forEach(function (row, i) {
+    if (!row[0]) return;
+    var now = row[5 + op.index];
+    var own = op.reps && op.reps[i] != null ? op.reps[i] : changed[i + 1];
+    var did = own != null ? own : row[4];
+    if (did === '' || typeof now === 'boolean') return;
+    var range = sheet.getRange(hr + 1 + i, c + 5 + op.index);
+    if (op.done) { if (own != null || now === '') range.setValue(did); }
+    else if (now !== '' && String(now) === String(did)) range.clearContent();
+  });
 }
 
 // op: {sessionDate: 'yyyy-mm-dd', lifts: {squat: {weight, reps}, ...}}

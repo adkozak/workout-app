@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'preact/hooks';
 import type { LiftKey, SetRow } from './api.ts';
-import { topSets, type LogRow, type PastSession } from './history.ts';
+import { topSets, type LogRow, type PastSession, offPlan } from './history.ts';
 import { LIFT_LABEL, kg, kg1, shortDate } from './ui.tsx';
 
 const weekday = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' });
@@ -150,7 +150,7 @@ export function SessionDetail({ sessions, id, go }: { sessions: PastSession[]; i
               <span>{a.name}{a.note && <small class="muted"> · {a.note}</small>}</span>
               <span>
                 {a.weight != null && a.weight !== '' ? `${a.weight} kg × ` : ''}{a.sets}×{a.reps ?? '?'}
-                {a.roundReps && <small class="down"> · rounds {a.roundReps.map((x) => x ?? '✓').join(' ')}</small>}
+                {offPlan(a.roundReps, a.reps) && <small class="down"> · rounds {a.roundReps!.map((x) => x ?? '✓').join(' ')}</small>}
               </span>
             </div>
           ))}

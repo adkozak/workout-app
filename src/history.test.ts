@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { unfinishedToday, type Bootstrap } from './api.ts';
 import type { Assistance, Cycle, Day, History, LiftKey, SetRow } from './api.ts';
 import {
   amrapGrid, assistanceLog, buildSessions, overview, parseRange, proposeTms, rangeFor, repPrBoard, stalled, topSets,
-  standardsProgress, suggestAssist, type AssistDone, type PastSession,
-} from './history.ts';
+  standardsProgress, suggestAssist, type AssistDone, type PastSession, offPlan } from './history.ts';
 import { e1rm, type Amrap } from './stats.ts';
 
 const KINDS: SetRow['kind'][] = ['warmup', 'warmup', 'warmup', 'main', 'main', 'amrap', 'supplemental'];
@@ -182,4 +182,22 @@ test('capped top sets count as training but not as AMRAPs', () => {
   assert.ok(s16.tonnage! > 0);
   assert.deepEqual(topSets(s16.detail!).map((t) => [t.key, t.weight, t.reps, t.capped]), [['squat', 80, 5, true], ['bench', 50, 5, true]]);
   assert.deepEqual(amrapGrid([c15, c], 'squat').map((g) => g.cycle), ['cycle15']);
+});
+
+test('rounds logged exactly as planned are no deviation', () => {
+  assert.equal(offPlan([8, 8, null, null, null], 8), null);
+  assert.equal(offPlan(['30s', '30s'], '30s'), null);
+  assert.deepEqual(offPlan([4, 0, null], 4), [4, 0, null]);
+  assert.equal(offPlan(null, 4), null);
+});
+
+test('a workout logged today with rounds left is offered again; finished or older ones are not', () => {
+  const day = { day: 1, lifts: [{ name: 'Squat', key: 'squat', sets: [{ kind: 'warmup', done: true }, { kind: 'amrap', actual: 11 }] }], assistance: [], rounds: [true, false] };
+  const boot = (rows: object[], rounds = [true, false]) => ({ cycle: { name: 'cycle16', weeks: [{ week: 1, days: [{ ...day, rounds }] }] }, history: { log: rows } }) as unknown as Bootstrap;
+  const set = { 'session date': '2026-12-27T00:00:00', cycle: 'cycle16', week: 1, day: 1, slot: 'lift1', kind: 'amrap' };
+  assert.equal(unfinishedToday(boot([set]), '2026-12-27')?.day.day, 1);
+  assert.equal(unfinishedToday(boot([set], [true, true]), '2026-12-27'), null);
+  assert.equal(unfinishedToday(boot([set, { ...set, slot: 'workout', kind: 'workout summary' }]), '2026-12-27'), null);
+  assert.equal(unfinishedToday(boot([set]), '2026-12-28'), null);
+  assert.equal(unfinishedToday(boot([]), '2026-12-27'), null);
 });
