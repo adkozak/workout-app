@@ -14,12 +14,22 @@ export function unlockAudio(): void {
 
 export function restOver(): void {
   navigator.vibrate?.([400, 150, 400, 150, 400]);
+  beeps([[0, 880], [0.25, 880], [0.5, 1320]]);
+}
+
+/** One short beep: a timed exercise starts now. */
+export function goBeep(): void {
+  navigator.vibrate?.(200);
+  beeps([[0, 1320]]);
+}
+
+function beeps(notes: [at: number, hz: number][]): void {
   if (!audio) return;
   const t0 = audio.currentTime;
-  [0, 0.25, 0.5].forEach((dt, i) => {
+  notes.forEach(([dt, hz]) => {
     const osc = audio!.createOscillator();
     const gain = audio!.createGain();
-    osc.frequency.value = i === 2 ? 1320 : 880;
+    osc.frequency.value = hz;
     gain.gain.setValueAtTime(0.0001, t0 + dt);
     gain.gain.exponentialRampToValueAtTime(0.3, t0 + dt + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + 0.18);

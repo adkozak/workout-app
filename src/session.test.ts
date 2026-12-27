@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Day, Lift, SetRow } from './api.ts';
-import { buildItems, currentItem, defaultLiftOrder, effectiveStart, entryFor, plannedWeight, rmOp, roundOp, setOp, timing, timingWarning, tonnage, type Session } from './session.ts';
+import { buildItems, currentItem, defaultLiftOrder, effectiveStart, entryFor, holdSecs, plannedWeight, rmOp, roundOp, setOp, timing, timingWarning, tonnage, type Session } from './session.ts';
 
 const row = (index: number, kind: SetRow['kind'], weight: number, reps: string, extra: Partial<SetRow> = {}): SetRow => ({
   index, kind, cell: '', pct: null, weight, sets: kind === 'supplemental' ? 5 : 1, reps, note: null, ...extra,
@@ -161,4 +161,9 @@ test('rounds past the sheet\'s 5 go to the log only', () => {
   const extra = roundOp(5, s, e, 5);
   assert.equal(extra.type, 'extra');
   assert.equal(extra.note, '#1: 6');
+});
+
+test('exercises planned by time get their seconds; counted reps do not', () => {
+  assert.deepEqual(['30s', '35 s', '45 sec', '1 min', '1.5min', '30S'].map(holdSecs), [30, 35, 45, 60, 90, 30]);
+  assert.deepEqual([12, '12', '8-10', '', null, undefined, '3 sets', '0s', '5+'].map(holdSecs), Array(9).fill(null));
 });

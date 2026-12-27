@@ -241,6 +241,13 @@ export function plannedWeight(item: Item & { type: 'set' }, session: Session, da
   return mround(supplementalPct(reps, mainPcts) * tm[liftRef.key]!);
 }
 
+/** Seconds of an exercise planned by time ("30s", "45 sec", "1 min"), else null. */
+export function holdSecs(reps: number | string | null | undefined): number | null {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(s|secs?|seconds?|min|mins|minutes?)\b/i.exec(typeof reps === 'string' ? reps : '');
+  const secs = m ? Math.round(Number(m[1]) * (/^m/i.test(m[2]) ? 60 : 1)) : 0;
+  return secs > 0 ? secs : null;
+}
+
 export function plannedReps(row: SetRow): number {
   return parseInt(row.reps, 10) || 0;
 }

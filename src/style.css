@@ -137,6 +137,12 @@ main.session { padding-bottom: 110px; }
 .rest { flex-direction: column; align-items: stretch; gap: 6px; }
 .rest-main { display: flex; align-items: center; gap: 8px; }
 .rest-next { font-size: 0.9rem; }
+.rest.hold .rest-time { font-size: 2.6rem; line-height: 1.1; }
+.rest.hold.ready .rest-time { color: #f5a524; }
+.rest.hold.on { background: #1f2a44; }
+.rest.hold.over { background: #1d3325; }
+.rest.hold.over .rest-time { color: #30a46c; }
+.btn.timer { background: #26324f; white-space: nowrap; padding: 10px 12px; }
 .next-set { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 
 .toast { position: fixed; left: 12px; right: 12px; top: 12px; z-index: 20; background: #3a2c10; border: 1px solid #f5a524; color: var(--text); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; box-shadow: 0 8px 30px #0008; }

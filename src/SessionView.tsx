@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import type { Assistance, Bootstrap, Config, Day } from './api.ts';
-import { confetti, restOver, tap, unlockAudio } from './fx.ts';
+import { confetti, goBeep, restOver, tap, unlockAudio } from './fx.ts';
 import { planLoadings, plateSteps, type Inventory, type Loading } from './plates.ts';
 import { enqueue as enqueueOps, onSync, syncState, type SyncState } from './queue.ts';
 import {
-  assistOp, buildItems, currentItem, defaultLiftOrder, effectiveStart, entryFor, extraOp, findDay, finishTime, groupOf, isStale,
+  assistOp, buildItems, currentItem, defaultLiftOrder, effectiveStart, entryFor, extraOp, findDay, finishTime, groupOf, holdSecs, isStale,
   plannedReps, plannedWeight, previousCompletion, REST_SECS, restFor, rmOp, roundOp, setOp, summaryOp, timing, timingWarning,
   tonnage, uuid, type Entry, type Extra, type Item, type Session, setLabel,
 } from './session.ts';
@@ -58,6 +58,7 @@ export function SessionView({ cfg, data, session, setSession, inventory, setInve
   const items = useMemo(() => (day ? buildItems(day, order, rounds) : []), [day, order.join(), rounds]);
   const [editing, setEditing] = useState<string | null>(null);
   const [rest, setRest] = useState<Rest | null>(null);
+  const [hold, setHold] = useState<Hold | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
   const [sync, setSync] = useState<SyncState>(syncState());
   useEffect(() => onSync(setSync), []);
@@ -114,6 +115,7 @@ export function SessionView({ cfg, data, session, setSession, inventory, setInve
     const next = { ...base, entries, cursor: item.id };
     setSession(next);
     setEditing(null);
+    setHold(null);
     enqueue(cfg, opFor(item, next, entry));
     if (entry && entry.status !== 'skipped') {
       const secs = restFor(item);
@@ -141,6 +143,13 @@ export function SessionView({ cfg, data, session, setSession, inventory, setInve
         actions: [{ label: 'Mark one more done', run: () => { record(w.next, { status: 'done', at: mid, weight: w.next.type === 'set' ? plannedOf(w.next).weight : undefined, reps: w.next.type === 'set' ? plannedReps(w.next.row) : undefined }, s); } }],
       });
     }
+  };
+
+  const startHold = (name: string, secs: number) => {
+    unlockAudio();
+    tap();
+    setRest(null);
+    setHold({ name, secs, startsAt: Date.now() + HOLD_READY_SECS * 1000 });
   };
 
   const addExtra = (x: Omit<Extra, 'id' | 'at'>, exercise: string) => {
@@ -304,6 +313,7 @@ export function SessionView({ cfg, data, session, setSession, inventory, setInve
           session={session}
           current={current}
           onRound={(it, entry) => record(it, entry)}
+          onTimer={startHold}
           rounds={rounds}
           onRounds={(n) => setSession({ ...session, roundCount: n })}
           paused={session.paused?.includes('A') ?? false}
@@ -344,7 +354,8 @@ export function SessionView({ cfg, data, session, setSession, inventory, setInve
           )}
         </div>
       )}
-      {rest && <RestTimer rest={rest} onChange={setRest}>{nextPreview}</RestTimer>}
+      {hold ? <HoldTimer key={hold.startsAt} hold={hold} onAgain={() => startHold(hold.name, hold.secs)} onClose={() => setHold(null)} />
+        : rest && <RestTimer rest={rest} onChange={setRest}>{nextPreview}</RestTimer>}
     </main>
   );
 }
@@ -533,9 +544,10 @@ function previousAssistance(data: Bootstrap, week: number, day: number): Assista
   return src?.assistance ?? [];
 }
 
-function AssistanceView({ day, lastTime, items, session, current, onRound, onExercise, rounds, onRounds, paused, onPause }: {
+function AssistanceView({ day, lastTime, items, session, current, onRound, onTimer, onExercise, rounds, onRounds, paused, onPause }: {
   day: Day; lastTime: Assistance[]; items: RoundItem[]; session: Session; current: Item | null;
   onRound: (it: RoundItem, entry: Entry | null) => void;
+  onTimer: (name: string, secs: number) => void;
   onExercise: (index: number, name: string, values: { weight: number | null; reps: number | string | null; note?: string }) => void;
   rounds: number; onRounds: (n: number) => void; paused: boolean; onPause: () => void;
 }) {
@@ -557,6 +569,7 @@ function AssistanceView({ day, lastTime, items, session, current, onRound, onExe
       {exercises.map(({ a, name, weight, reps }) => {
         const logged = session.entries[`X:${a.index}`];
         const prev = lastTime.find((p) => p.index === a.index && p.name.toLowerCase() === name.toLowerCase());
+        const secs = holdSecs(reps);
         return editing === a.index ? (
           <AssistEditor key={a.index} name={name} weight={weight} reps={reps}
             onSave={(v) => { onExercise(a.index, v.name, v); setEditing(null); }} onCancel={() => setEditing(null)} />
@@ -568,6 +581,7 @@ function AssistanceView({ day, lastTime, items, session, current, onRound, onExe
               {prev && (prev.weight || prev.reps) && <small class="muted"> · last {prev.weight ? `${prev.weight} kg × ` : ''}{prev.reps}</small>}
             </span>
             <span class="side">{weight ? `${kg(weight)} kg · ` : ''}{a.sets}×{reps ?? '?'}</span>
+            {secs && <button class="btn small timer" onClick={(e) => { e.stopPropagation(); onTimer(name, secs); }}>▶ {secs} s</button>}
           </div>
         );
       })}
@@ -671,6 +685,35 @@ function AssistEditor({ name, weight, reps, onSave, onCancel }: {
         <button class="btn primary" onClick={() => onSave({ name: n, weight: w || null, reps: text || r, note: note || undefined })}>Save</button>
         <button class="btn ghost" onClick={onCancel}>Cancel</button>
       </div>
+    </div>
+  );
+}
+
+/** A countdown for an exercise done by time (carries, planks): a few seconds to pick up the weight, then the time. */
+const HOLD_READY_SECS = 5;
+interface Hold { name: string; secs: number; startsAt: number }
+
+function HoldTimer({ hold, onAgain, onClose }: { hold: Hold; onAgain: () => void; onClose: () => void }) {
+  const now = useNow(100);
+  const signalled = useRef<'ready' | 'on' | 'over'>('ready');
+  const ready = Math.ceil((hold.startsAt - now) / 1000);
+  const left = Math.ceil((hold.startsAt + hold.secs * 1000 - now) / 1000);
+  const phase = ready > 0 ? 'ready' : left > 0 ? 'on' : 'over';
+  useEffect(() => {
+    if (phase === signalled.current) return;
+    signalled.current = phase;
+    if (phase === 'on') goBeep();
+    else if (phase === 'over') restOver();
+  }, [phase]);
+  return (
+    <div class={`rest hold ${phase}`}>
+      <div class="rest-bar" style={{ width: `${phase === 'on' ? Math.max(0, Math.min(1, (hold.startsAt + hold.secs * 1000 - now) / (hold.secs * 1000))) * 100 : phase === 'ready' ? 100 : 0}%` }} />
+      <div class="rest-main">
+        <span class="rest-time">{phase === 'ready' ? `Ready… ${ready}` : phase === 'on' ? clock(left) : 'Time!'}</span>
+        <button class={`btn ${phase === 'over' ? 'primary' : ''}`} onClick={onAgain}>{phase === 'over' ? `▶ Again ${hold.secs} s` : '↻ Restart'}</button>
+        <button class="btn ghost" onClick={onClose}>✕</button>
+      </div>
+      <div class="rest-next">{hold.name}{phase === 'over' && <span class="muted"> · tap Again for the other side</span>}</div>
     </div>
   );
 }
