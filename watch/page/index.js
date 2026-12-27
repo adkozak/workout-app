@@ -24,7 +24,7 @@ import { log } from '@zos/utils';
 import { BasePage } from '@zeppos/zml/base-page';
 import { BAR, Store, isAmrap } from '../lib/store.js';
 import { clock, hhmm, kg, kg1, liftName } from '../lib/format.js';
-import { e1rm, groupOf, plannedReps, plateSteps, setLabel } from '../lib/shared.js';
+import { e1rm, groupOf, holdSecs, plannedReps, plateSteps, setLabel } from '../lib/shared.js';
 
 const logger = log.getLogger('workout');
 
@@ -39,6 +39,7 @@ const py = (v) => TOP + px(v);
 const WHITE = 0xffffff, MUTED = 0x9a9a9a, ACCENT = 0x6f8cff, GOLD = 0xf5a524, RED_T = 0xff6b6b;
 const GREEN = 0x1f8f3a, GREEN_P = 0x14602a, GRAY = 0x303030, GRAY_P = 0x505050, RED = 0x8a2525, RED_P = 0x5e1818;
 const GOLD_BG = 0x5a4300, TOAST_BG = 0x1e1e1e;
+const HOLD_READY_MS = 5000; // time to pick up the weight before a timed exercise (carries) counts
 const REST_BUZZ_MS = 1000; // the one strong buzz when rest runs out
 // Rest countdown ring around the screen edge, starting at 12 o'clock.
 const RING = { x: px(10), y: py(10), w: px(460), h: px(460), start_angle: -90, line_width: px(14) };
@@ -197,6 +198,36 @@ function restRanOut(quiet = false) {
   store.endRest();
   restOverAt = Date.now();
   syncRestAlarm();
+}
+
+function startHold(label, secs) {
+  store.endRest();
+  syncRestAlarm();
+  setView({ name: 'hold', label, secs, startsAt: Date.now() + HOLD_READY_MS, phase: 'ready' });
+}
+
+function holdState(v, now = Date.now()) {
+  const end = v.startsAt + v.secs * 1000;
+  if (now < v.startsAt) return { phase: 'ready', left: Math.ceil((v.startsAt - now) / 1000) };
+  return now < end ? { phase: 'on', left: Math.ceil((end - now) / 1000) } : { phase: 'over', left: 0 };
+}
+
+function holdAngle(v, now = Date.now()) {
+  const part = now < v.startsAt ? (v.startsAt - now) / HOLD_READY_MS : 1 - (now - v.startsAt) / (v.secs * 1000);
+  return -90 + 360 * Math.max(0, Math.min(1, part));
+}
+
+function tickHold() {
+  const { phase, left } = holdState(view);
+  if (phase !== view.phase) {
+    view.phase = phase;
+    buzz(phase === 'over' ? VIBRATOR_SCENE_STRONG_REMINDER : VIBRATOR_SCENE_SHORT_MIDDLE);
+    if (phase === 'over') setTimeout(stopBuzz, REST_BUZZ_MS);
+    render();
+  } else if (phase !== 'over') {
+    if (ticking.hold) ticking.hold.setProperty(prop.TEXT, `${left}`);
+    if (ticking.arc) ticking.arc.setProperty(prop.MORE, { ...RING, end_angle: holdAngle(view), color: phase === 'ready' ? GOLD : GREEN });
+  }
 }
 
 function render() {
@@ -367,7 +398,9 @@ const VIEWS = {
       const name = logged && logged.name ? logged.name : a.name;
       const w = logged && logged.weight != null ? logged.weight : typeof a.weight === 'number' ? a.weight : null;
       const reps = logged && logged.reps != null ? logged.reps : a.reps;
-      text(50, 104 + i * 44, 380, 42, `${name}  ${w ? `${kg(w)}kg ` : ''}x${reps == null ? '?' : reps}`, 28);
+      const secs = holdSecs(reps);
+      if (secs) button(50, 104 + i * 44, 380, 42, `${name}  ${w ? `${kg(w)}kg ` : ''}${secs}s >`, () => startHold(name, secs), { size: 26 });
+      else text(50, 104 + i * 44, 380, 42, `${name}  ${w ? `${kg(w)}kg ` : ''}x${reps == null ? '?' : reps}`, 28);
     });
     greenButton(90, 285, 300, 106, 'DONE', () => act(() => store.done(item)), 50);
     button(128, 398, 110, 50, 'Reps', () => setView({ name: 'roundreps', item, reps: roundPlan().map((x) => x.reps) }), { size: 24 });
@@ -427,6 +460,20 @@ const VIEWS = {
     if (next.steps) text(40, 278, 400, 28, next.steps, 22, next.changed ? GOLD : MUTED);
     button(95, 312, 140, 100, '+30s', () => { store.addRest(30); syncRestAlarm(); rerender(); }, { size: 34 });
     greenButton(245, 312, 140, 100, 'X', dismissRest, 56);
+  },
+
+  /** Countdown for an exercise done by time; tick() moves it on. */
+  hold(v) {
+    const { phase, left } = holdState(v);
+    const over = phase === 'over';
+    add(widget.ARC, { ...RING, end_angle: 270, color: 0x202020 });
+    ticking.arc = add(widget.ARC, { ...RING, end_angle: holdAngle(v), color: phase === 'ready' ? GOLD : GREEN });
+    text(70, 60, 340, 40, v.label, 28, MUTED);
+    text(100, 100, 280, 40, phase === 'ready' ? 'get ready' : over ? 'other side?' : 'hold', 28, phase === 'ready' ? GOLD : WHITE);
+    ticking.hold = text(60, 142, 360, 150, over ? 'Time!' : `${left}`, over ? 96 : 140, phase === 'ready' ? GOLD : WHITE);
+    if (over) greenButton(95, 312, 140, 100, 'Again', () => startHold(v.label, v.secs), 34);
+    else button(95, 312, 140, 100, 'Restart', () => startHold(v.label, v.secs), { size: 28 });
+    button(245, 312, 140, 100, 'X', () => setView(null), { size: 48 });
   },
 
   overview({ ov }) {
@@ -699,6 +746,7 @@ function tick() {
       if (ticking.arc) ticking.arc.setProperty(prop.MORE, { ...RING, end_angle: -90 + 360 * Math.max(0, left / store.rest.total), color: GREEN });
     }
   }
+  if (view && view.name === 'hold') tickHold();
   if (toast && now > toast.until) {
     toast = null;
     render();
