@@ -1,3 +1,3 @@
-import { BaseApp } from '@zeppos/zml/base-app';
+import { BaseApp } from './lib/zml-app.js';
 
 App(BaseApp({ globalData: {}, onCreate() {}, onDestroy() {} }));

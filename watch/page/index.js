@@ -21,7 +21,7 @@ import { localStorage } from '@zos/storage';
 import { cancel as cancelAlarm, set as setAlarm } from '@zos/alarm';
 import { SCROLL_MODE_FREE, scrollTo, setScrollMode } from '@zos/page';
 import { log } from '@zos/utils';
-import { BasePage } from '@zeppos/zml/base-page';
+import { BasePage } from '../lib/zml-page.js';
 import { BAR, Store, isAmrap } from '../lib/store.js';
 import { clock, hhmm, kg, kg1, liftName } from '../lib/format.js';
 import { carriedDetail, e1rm, groupOf, holdSecs, plannedReps, plateSteps, setLabel } from '../lib/shared.js';
@@ -40,6 +40,8 @@ const WHITE = 0xffffff, MUTED = 0x9a9a9a, ACCENT = 0x6f8cff, GOLD = 0xf5a524, RE
 const GREEN = 0x1f8f3a, GREEN_P = 0x14602a, GRAY = 0x303030, GRAY_P = 0x505050, RED = 0x8a2525, RED_P = 0x5e1818;
 const GOLD_BG = 0x5a4300, TOAST_BG = 0x1e1e1e;
 const HOLD_READY_MS = 5000; // time to pick up the weight before a timed exercise (carries) counts
+const SYNC_MS = 15000; // during a workout; after an action it goes out within 2 s
+const VERSION = 'v2'; // shown on the start screen, to tell which build is on the watch
 const REST_BUZZ_MS = 1000; // the one strong buzz when rest runs out
 // Rest countdown ring around the screen edge, starting at 12 o'clock.
 const RING = { x: px(10), y: py(10), w: px(460), h: px(460), start_angle: -90, line_width: px(14) };
@@ -95,6 +97,7 @@ let staleOk = null; // an old open workout you chose to continue anyway
 let awake = null;
 let timer = null;
 let renderQueued = false;
+let ticks = 0;
 
 // ---------- widget helpers ----------
 
@@ -241,13 +244,14 @@ function render() {
 }
 
 function statusText() {
-  const parts = [clock(store.elapsedSecs())];
+  const by5 = (secs) => Math.floor(secs / 5) * 5; // the line is redrawn every 5 s, not every second
+  const parts = [clock(by5(store.elapsedSecs()))];
   if (store.session && store.session.practice) parts.unshift('TRY');
   if (store.lastHr && Date.now() - store.lastHr.t < 20000) parts.push(`${store.lastHr.bpm} bpm`);
   const p = store.progress();
   parts.push(`${p.done}/${p.total}`);
   const over = restOverAt ? Math.round((Date.now() - restOverAt) / 1000) : 0;
-  if (over > 0 && over < 600) parts.push(`rest +${clock(over)}`);
+  if (over > 0 && over < 600) parts.push(`rest +${clock(by5(over))}`);
   return parts.join('  ');
 }
 
@@ -349,7 +353,7 @@ const VIEWS = {
         rerender();
       }, { size: 24, textColor: GOLD });
     }
-    const age = store.pkg.at ? `plan ${hhmm(Date.parse(store.pkg.at))}` : '';
+    const age = `${store.pkg.at ? `plan ${hhmm(Date.parse(store.pkg.at))} · ` : ''}${VERSION}`;
     const syncTxt = pkgLoading ? 'updating...' : pkgError ? 'phone unreachable' : age;
     text(110, 382, 260, 30, syncTxt, 20, pkgError ? GOLD : MUTED);
     ticking.hr = text(150, 414, 180, 30, store.lastHr ? `${store.lastHr.bpm} bpm` : '', 20, MUTED);
@@ -691,7 +695,7 @@ function act(fn) {
   const fb = fn();
   handleFeedback(fb);
   syncRestAlarm();
-  lastSyncAt = Math.min(lastSyncAt, Date.now() - 3000); // send soon
+  lastSyncAt = Math.min(lastSyncAt, Date.now() - SYNC_MS + 2000); // send soon
   view = null;
   rerender();
 }
@@ -731,6 +735,14 @@ function syncRestAlarm() {
   }
 }
 
+/** Changes a ticking text only when it reads differently. */
+function setText(name, str) {
+  const key = `${name}Text`;
+  if (ticking[key] === str) return;
+  ticking[key] = str;
+  ticking[name].setProperty(prop.TEXT, str);
+}
+
 function tick() {
   const now = Date.now();
   if (store.rest) {
@@ -745,7 +757,7 @@ function tick() {
       if (!view) render();
     } else {
       if (ticking.rest) ticking.rest.setProperty(prop.TEXT, clock(left));
-      if (ticking.arc) ticking.arc.setProperty(prop.MORE, { ...RING, end_angle: -90 + 360 * Math.max(0, left / store.rest.total), color: GREEN });
+      if (ticking.arc && left % 2 === 0) ticking.arc.setProperty(prop.MORE, { ...RING, end_angle: -90 + 360 * Math.max(0, left / store.rest.total), color: GREEN });
     }
   }
   if (view && view.name === 'hold') tickHold();
@@ -753,9 +765,10 @@ function tick() {
     toast = null;
     render();
   }
-  if (ticking.status) ticking.status.setProperty(prop.TEXT, statusText());
-  if (ticking.hr) ticking.hr.setProperty(prop.TEXT, store.lastHr && now - store.lastHr.t < 20000 ? `${store.lastHr.bpm} bpm` : '');
-  const every = store.session || store.ops.length || store.pendingClose ? 5000 : 20000;
+  ticks += 1;
+  if (ticking.status && ticks % 5 === 0) setText('status', statusText());
+  if (ticking.hr && ticks % 5 === 0) setText('hr', store.lastHr && now - store.lastHr.t < 20000 ? `${store.lastHr.bpm} bpm` : '');
+  const every = store.session || store.ops.length || store.pendingClose ? SYNC_MS : 20000;
   if (now - lastSyncAt >= every) syncNow();
 }
 
@@ -842,7 +855,7 @@ function undoKey() {
   store.undo();
   restOverAt = 0;
   syncRestAlarm();
-  lastSyncAt = Math.min(lastSyncAt, Date.now() - 3000);
+  lastSyncAt = Math.min(lastSyncAt, Date.now() - SYNC_MS + 2000);
   view = null;
   showToast({ text: 'Undone', sub: what }, 3000);
   return true;

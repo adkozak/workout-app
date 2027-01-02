@@ -17,7 +17,7 @@ import { clock, kg, kg1, liftName } from './format.js';
 export const BAR = 20;
 const HR_KEEP_MS = 5000; // one stored sample per 5 s
 const HR_OP_SAMPLES = 60; // send samples in 5-minute batches
-const HR_RECENT_MS = 30 * 60e3;
+const HR_RECENT_MS = 10 * 60e3; // for the highest/lowest around a set
 const HR_PUSH_MS = 15000; // share the current bpm with the phone this often
 const MAX_OPS_PER_SYNC = 40;
 
@@ -456,7 +456,10 @@ export class Store {
   addHr(bpm, t = this.now()) {
     if (!(bpm > 20 && bpm < 250)) return;
     this.lastHr = { bpm, t };
-    this.recentHr.push([t, bpm]);
+    // [time, lowest, highest, latest] per 5 s: a list of every reading would keep growing.
+    const now = this.recentHr[this.recentHr.length - 1];
+    if (now && t - now[0] < HR_KEEP_MS) { now[1] = Math.min(now[1], bpm); now[2] = Math.max(now[2], bpm); now[3] = bpm; }
+    else this.recentHr.push([t, bpm, bpm, bpm]);
     while (this.recentHr.length && this.recentHr[0][0] < t - HR_RECENT_MS) this.recentHr.shift();
     const s = this.session;
     if (!s || s.finishedAt) return;
@@ -484,9 +487,8 @@ export class Store {
     const from = Date.parse(previousCompletion(s, at));
     const win = this.recentHr.filter(([t]) => t >= from && t <= to);
     if (!win.length) return undefined;
-    const lastT = win[win.length - 1][0];
-    const bpms = win.map((x) => x[1]);
-    return { done: to - lastT < 15000 ? win[win.length - 1][1] : undefined, peak: Math.max(...bpms), low: Math.min(...bpms) };
+    const last = win[win.length - 1];
+    return { done: to - last[0] < 15000 ? last[3] : undefined, peak: Math.max(...win.map((x) => x[2])), low: Math.min(...win.map((x) => x[1])) };
   }
 
   /** Turn buffered samples into an op; `all` also sends a partial batch. */
@@ -585,8 +587,11 @@ export class Store {
         this.memo.loadings = null;
         this.save('inventory');
       }
-      this.serverJson = live.session ? canon(live.session) : null;
-      this.save('serverJson');
+      const json = live.session ? canon(live.session) : null;
+      if (json !== this.serverJson) { // most answers bring nothing new: don't write the watch's storage for them
+        this.serverJson = json;
+        this.save('serverJson');
+      }
       const before = this.session;
       // A practice workout stays local: the shared workout neither replaces nor closes it.
       const next = before && before.practice ? before : this.pendingClose ? null : reconcile(before, live, localDate(new Date(now)));
